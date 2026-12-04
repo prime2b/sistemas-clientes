@@ -73,9 +73,10 @@ export async function POST(request:Request){
       return json({ok:true});
     }
     if(action.action==='deleteMessage'){
-      const result=await core.run("UPDATE messages SET body='',deleted_at=? WHERE id=? AND conversation_id=? AND deleted_at=0",Date.now(),action.messageId,action.id);
+      const item=await core.one('SELECT media_data FROM messages WHERE conversation_id=? AND id=? AND deleted_at=0',action.id,action.messageId);
+      const result=await core.run("UPDATE messages SET body='',media_data='',deleted_at=? WHERE id=? AND conversation_id=? AND deleted_at=0",Date.now(),action.messageId,action.id);
       if(!result.meta.changes)return json({error:'Mensagem não encontrada neste atendimento.'},404);
-      await core.forgetCeciMemory(action.id);
+      if(item?.media_data)await (await import('../../../lib/server/chat-media')).deleteStoredMedia([action.messageId]);await core.forgetCeciMemory(action.id);
       return json({ok:true});
     }
     if(action.action==='approveQuote'){

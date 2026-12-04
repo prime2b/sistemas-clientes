@@ -4,11 +4,17 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 95.
-- Commit de origem: `e909810e101e7afe9276e21bb8d6830b51f7dcf0`.
+- Sites: versão 96.
+- Commit de origem: `70d1b41e04d75b4c233d09e9a78a8e290d312355`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Mídias completas no chat
+
+A versão 96 inclui fotos ampliáveis, áudio e vídeo com controles, figurinhas, documentos/PDF, downloads e galeria de anexos. A atendente pode selecionar vários arquivos, incluir legendas, colar ou arrastar arquivos e gravar/escutar áudio antes de enviar. Os anexos de até 16 MiB ficam no bucket privado; uploads em partes de 2 MiB passam pelo gateway Netlify. O receptor arquiva mídias autenticadas da Z-API sem disparar a Ceci e preserva o encaminhamento humano. O envio só é confirmado com o identificador real do provedor. Falhas incertas não repetem o envio. A migração é aditiva e o histórico existente é preservado.
+
+Testes de rotas reais e compiladas usaram D1, R2 e HTTP isolados. Verificaram cinco tipos de recebimento, quatro endpoints de envio, PDF em partes, range de vídeo, privacidade, permissões, deduplicação, download, falhas e exclusão. Renderização da interface e TypeScript passaram; o navegador de prévia não iniciou no prazo, e a confirmação de envio real e microfone depende do teste com a instância conectada. Veja [o guia](docs/whatsapp-zapi.md).
 
 ## Proteção da central em produção
 

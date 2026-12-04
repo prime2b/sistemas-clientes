@@ -15,6 +15,7 @@ import {ensureTestPolicy,requestTestModel} from './playground-meter';
 import {readCeciMemory,mergeProducts} from './ceci-memory';
 import {productMessage,catalogMessages,quoteMessage,parseChatCard,type ChatCardData,type CatalogItem} from '../chat-cards';
 import {recordAddedProduct} from './catalog';
+import type {ChatMedia} from '../chat-media';
 export const runtime = env as unknown as Record<string,string> & {DB:D1Database};
 export const db=()=>runtime.DB;
 export const all=async(sql:string,...args:unknown[]) => (await db().prepare(sql).bind(...args).all()).results as Record<string,any>[];
@@ -139,7 +140,7 @@ export async function deleteQuote(id:string){
   const result=await run("UPDATE quotes SET deleted_at=? WHERE id=? AND deleted_at=0 AND superseded_by=''",Date.now(),id);
   if(!result.meta.changes)throw new Error('QUOTE_NOT_FOUND');
 }
-export async function addMessage(id:string,role:string,body:string,status='saved',messageId=crypto.randomUUID(),card?:ChatCardData,author?:{id:string;name:string},providerMessageId?:string){await db().batch([db().prepare('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created,author_id,author_name) VALUES (?,?,?,?,?,?,?,?,?)').bind(messageId,id,role,body,status,card?JSON.stringify(card):'',Date.now(),author?.id||'',author?.name||''),db().prepare('UPDATE conversations SET updated=? WHERE id=?').bind(Date.now(),id)]);if(providerMessageId){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}return messageId;}
+export async function addMessage(id:string,role:string,body:string,status='saved',messageId=crypto.randomUUID(),card?:ChatCardData,author?:{id:string;name:string},providerMessageId?:string,media?:ChatMedia){await db().batch([db().prepare('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created,author_id,author_name,media_data) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(messageId,id,role,body,status,card?JSON.stringify(card):'',Date.now(),author?.id||'',author?.name||'',media?JSON.stringify(media):''),db().prepare('UPDATE conversations SET updated=? WHERE id=?').bind(Date.now(),id)]);if(providerMessageId){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}return messageId;}
 export async function identifyMercadoPhoneCustomer(id:string){
   const c=await one('SELECT * FROM conversations WHERE id=?',id);
   if(!c)return {status:'unavailable' as const};

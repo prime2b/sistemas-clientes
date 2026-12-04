@@ -177,6 +177,7 @@ export async function POST(request:Request){
       case 'deleteConversation':{
         const existing=await core.one('SELECT id FROM conversations WHERE id=?',a.id);
         if(!existing)return json({error:'Conversa não encontrada.'},404);
+        const mediaIds=(await core.all("SELECT id FROM messages WHERE conversation_id=? AND media_data!=''",a.id)).map(m=>String(m.id));
         const database=core.db();
         await database.batch([
           database.prepare('DELETE FROM messages WHERE conversation_id=?').bind(a.id),
@@ -184,12 +185,13 @@ export async function POST(request:Request){
           database.prepare('DELETE FROM conversations WHERE id=?').bind(a.id),
           database.prepare('DELETE FROM settings WHERE key IN (?,?,?,?,?,?)').bind('chatAvatar:'+a.id,'ceci:lease:'+a.id,'ceci:memory:'+a.id,'ceci:answered:'+a.id,'ceci:progress:'+a.id,'ceci:retry:'+a.id)
         ]);
-        return json({ok:true});
+        if(mediaIds.length)await (await import('../../../lib/server/chat-media')).deleteStoredMedia(mediaIds);return json({ok:true});
       }
       case 'deleteMessage':{
-        const result=await core.run("UPDATE messages SET body='',deleted_at=? WHERE id=? AND conversation_id=? AND deleted_at=0",Date.now(),a.messageId,a.id);
+        const item=await core.one('SELECT media_data FROM messages WHERE conversation_id=? AND id=? AND deleted_at=0',a.id,a.messageId);
+        const result=await core.run("UPDATE messages SET body='',media_data='',deleted_at=? WHERE id=? AND conversation_id=? AND deleted_at=0",Date.now(),a.messageId,a.id);
         if(!result.meta.changes)return json({error:'Mensagem não encontrada nesta conversa.'},404);
-        await core.forgetCeciMemory(a.id);
+        if(item?.media_data)await (await import('../../../lib/server/chat-media')).deleteStoredMedia([a.messageId]);await core.forgetCeciMemory(a.id);
         return json({ok:true});
       }
       case 'routeConversation':{

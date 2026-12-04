@@ -12,6 +12,7 @@ import "./integrations-workspace.css";
 import "./admin-navigation.css";
 import "./action-colors.css";
 import "./shared-inbox.css";
+import "./chat-media.css";
 import { GeistSans } from 'geist/font/sans';
 import { GeistMono } from 'geist/font/mono';
 

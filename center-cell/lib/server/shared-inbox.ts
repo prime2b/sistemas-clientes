@@ -97,9 +97,10 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
   }
   if(raw.action==='archiveConversation'){await core.run('UPDATE conversations SET archived_at=? WHERE id=?',z.boolean().parse(raw.archive)?now:0,conversationId);return json({ok:true});}
   if(raw.action==='deleteConversation'){
-   await core.db().batch([core.db().prepare('DELETE FROM messages WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM quotes WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM conversation_reads WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM conversations WHERE id=?').bind(conversationId)]);await core.forgetCeciMemory(conversationId);return json({ok:true});
+   const mediaIds=(await core.all("SELECT id FROM messages WHERE conversation_id=? AND media_data!=''",conversationId)).map(m=>String(m.id));
+   await core.db().batch([core.db().prepare('DELETE FROM messages WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM quotes WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM conversation_reads WHERE conversation_id=?').bind(conversationId),core.db().prepare('DELETE FROM conversations WHERE id=?').bind(conversationId)]);await core.forgetCeciMemory(conversationId);if(mediaIds.length)await (await import('./chat-media')).deleteStoredMedia(mediaIds);return json({ok:true});
   }
-  if(raw.action==='deleteMessage'){await core.run("UPDATE messages SET body='',deleted_at=? WHERE conversation_id=? AND id=?",now,conversationId,z.string().max(160).parse(raw.messageId));await core.forgetCeciMemory(conversationId);return json({ok:true});}
+  if(raw.action==='deleteMessage'){const messageId=z.string().max(160).parse(raw.messageId),message=await core.one('SELECT media_data FROM messages WHERE conversation_id=? AND id=? AND deleted_at=0',conversationId,messageId);await core.run("UPDATE messages SET body='',media_data='',deleted_at=? WHERE conversation_id=? AND id=?",now,conversationId,messageId);if(message?.media_data)await (await import('./chat-media')).deleteStoredMedia([messageId]);await core.forgetCeciMemory(conversationId);return json({ok:true});}
   if(c.status==='closed')return json({error:'Reabra a conversa para continuar.'},409);
   if(raw.action==='quote'){
    const p=profile.parse(raw.profile);if(p!==c.profile)return json({error:'Confirme o perfil comercial no atendimento antes de cotar.'},409);

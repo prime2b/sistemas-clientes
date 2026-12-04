@@ -17,7 +17,7 @@ async function callWithCredentials({id,token,clientToken}:{id:string;token:strin
  if(!clientToken)throw new Error('Adicione o Client-Token, o token de segurança da conta Z-API.');
  if(!/^[A-Za-z0-9_-]{8,200}$/.test(id)||!path.startsWith('/')||path.startsWith('//'))throw new Error('Configuração da instância inválida.');
  let response:Response;
- try{response=await fetch(`${HOST}/instances/${encodeURIComponent(id)}/token/${encodeURIComponent(token)}${path}`,{method,headers:{'Client-Token':clientToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(path==='/send-text'?10000:12000)});}
+ try{response=await fetch(`${HOST}/instances/${encodeURIComponent(id)}/token/${encodeURIComponent(token)}${path}`,{method,headers:{'Client-Token':clientToken,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'manual',signal:AbortSignal.timeout(path==='/send-text'?10000:path.startsWith('/send-')?35000:12000)});}
  catch{throw new Error('A Z-API não respondeu. Confira a conexão e tente novamente.');}
  if(!response.ok){console.warn('zapi_response_status',response.status);if([401,403].includes(response.status))throw new Error('A Z-API recusou as credenciais. Confira o token da instância e o Client-Token.');if(response.status===429)throw new Error('A Z-API limitou as solicitações. Aguarde antes de tentar novamente.');throw new Error(`A Z-API não confirmou a solicitação (${response.status}).`);}
  const raw=await response.text();if(raw.length>500000)throw new Error('Resposta da Z-API fora do tamanho esperado.');
@@ -108,3 +108,11 @@ export async function receipt(providerId:string,state:string){
 }
 async function applyReceipt(id:string,status:string){await core.run("UPDATE messages SET status=? WHERE id=? AND role IN ('assistant','agent') AND CASE status WHEN 'read' THEN 3 WHEN 'delivered' THEN 2 WHEN 'sent' THEN 1 ELSE 0 END < ?",status,id,status==='read'?3:status==='delivered'?2:1);}
 export async function linkMessage(providerId:string,id:string){try{if(!providerId||providerId.length>250)return;const prefix=await instanceId()+':'+providerId;await core.setting('zapi:message:'+prefix,{id,at:Date.now()});const saved=await core.getSetting('zapi:receipt:'+prefix);if(saved)await applyReceipt(id,saved.status);}catch{console.warn('zapi_receipt_link_pending');}}
+
+/** Send only a stored, server-validated attachment with the configured channel. */
+export async function sendMedia(phone:string,kind:import('../chat-media').MediaKind,extension:string,name:string,mime:string,base64:string,caption:string){
+ const number=phone.startsWith('lid:')?phone.slice(4)+'@lid':phone;if(!/^(?:\d{10,15}|\d{8,25}@lid)$/.test(number)||!base64)throw new Error('Destinatário ou anexo inválido.');
+ const field=kind==='sticker'?'image':kind,path=field==='document'?'/send-document/'+encodeURIComponent(extension):'/send-'+field;
+ const result=await call(path,'POST',{phone:number,[field]:'data:'+mime+';base64,'+base64,...(field==='document'?{fileName:name}:{}),...(field==='audio'?{waveform:true}:caption?{caption}:{})});
+ const id=String(result.messageId||result.id||'');if(!id||id.length>250)throw new Error('Envio do anexo não confirmado pela Z-API.');return id;
+}
