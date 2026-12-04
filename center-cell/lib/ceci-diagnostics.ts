@@ -15,6 +15,10 @@ export function ceciDiagnostic(reason:string){
     CECI_MODEL_NETWORK:'Não foi possível alcançar a API de IA. O contexto foi preservado para uma nova tentativa.',
     CECI_TIMEOUT:'A resposta ultrapassou o tempo desta tentativa. Retome para continuar com o contexto salvo.',
     timeout:'A resposta ultrapassou o tempo desta tentativa. Retome para continuar com o contexto salvo.',
+    CECI_AUDIO_UNAVAILABLE:'Não foi possível obter o áudio do cliente. Confira o arquivo no WhatsApp ou peça o reenvio.',
+    CECI_AUDIO_TRANSCRIPTION:'Não foi possível transcrever o áudio. A gravação e o contexto foram mantidos para a equipe.',
+    CECI_AUDIO_CONTEXT:'O áudio depende de uma conversa anterior. A equipe recebeu a transcrição para continuar com o contexto correto.',
+    CECI_AUDIO_EMPTY:'Não foi possível identificar uma fala no áudio. A equipe pode ouvir a gravação e continuar.',
     CECI_TOOL_LIMIT:'A agente chegou ao limite de etapas desta tentativa. Confira as instruções e retome o atendimento.'
   };
   return messages[reason]||'O atendimento foi interrompido. O contexto foi preservado; tente retomar ou consulte as conexões.';

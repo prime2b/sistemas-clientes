@@ -44,7 +44,14 @@ export async function forward(request, upstreamFetch = fetch) {
     return failure('Não foi possível concluir a conexão com a central. Confira o estado do atendimento antes de repetir a ação.', 504);
   }
   const output = new Headers(response.headers);
+  // A byte-range media response needs its exact length for native audio/video players.
+  // Fetch can decompress encoded responses, so never preserve length for those.
+  const mediaLength = incoming.pathname === '/api/chat-media' &&
+    ['GET','HEAD'].includes(request.method) && [200,206].includes(response.status) &&
+    !response.headers.get('content-encoding') && /^\d+$/.test(output.get('content-length') || '')
+    ? output.get('content-length') : null;
   for (const key of ['content-encoding','content-length','connection','transfer-encoding','server','set-cookie']) output.delete(key);
+  if (mediaLength !== null) output.set('content-length',mediaLength);
   const setCookies = response.headers.getSetCookie();
   // The application session remains host-only, HttpOnly, Secure and SameSite=Lax.
   // Do not transplant Cloudflare or other cookies into the Netlify origin.

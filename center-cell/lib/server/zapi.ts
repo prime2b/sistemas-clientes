@@ -113,6 +113,6 @@ export async function linkMessage(providerId:string,id:string){try{if(!providerI
 export async function sendMedia(phone:string,kind:import('../chat-media').MediaKind,extension:string,name:string,mime:string,base64:string,caption:string){
  const number=phone.startsWith('lid:')?phone.slice(4)+'@lid':phone;if(!/^(?:\d{10,15}|\d{8,25}@lid)$/.test(number)||!base64)throw new Error('Destinatário ou anexo inválido.');
  const field=kind==='sticker'?'image':kind,path=field==='document'?'/send-document/'+encodeURIComponent(extension):'/send-'+field;
- const result=await call(path,'POST',{phone:number,[field]:'data:'+mime+';base64,'+base64,...(field==='document'?{fileName:name}:{}),...(field==='audio'?{waveform:true}:caption?{caption}:{})});
+ const result=await call(path,'POST',{phone:number,[field]:'data:'+mime+';base64,'+base64,...(field==='document'?{fileName:name}:{}),...(field==='audio'?{waveform:true,viewOnce:false,async:false}:caption?{caption}:{})});
  const id=String(result.messageId||result.id||'');if(!id||id.length>250)throw new Error('Envio do anexo não confirmado pela Z-API.');return id;
 }

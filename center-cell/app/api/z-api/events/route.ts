@@ -55,7 +55,8 @@ export async function POST(request:Request){
   // must not supersede the active answer or reopen a completed conversation.
   const late=!!c&&!!moment&&moment<Number(lastInteraction?.at||0)-60000;
   if(late){await core.addMessage(c!.id,'note','Mensagem anterior do WhatsApp ('+(own?'equipe':'cliente')+'): '+(media?mediaBody(media):text||'[Mídia]'),'saved',id,undefined,undefined,undefined,media);archive();return ok();}
-  const eligible=canRun&&!!text&&!media&&!protectedChat;
+  const audio=media?.kind==='audio'&&!!attachment?.source;
+  const eligible=canRun&&(audio||!!text&&!media)&&!protectedChat;
   if(!c){const cid=crypto.randomUUID();await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||(!own?p.senderName:'')||phone).slice(0,100),phone,'whatsapp_web',eligible?'bot':'human',Date.now());c=await core.one('SELECT * FROM conversations WHERE id=?',cid);}
   const cid=String(c!.id);
   if(own){

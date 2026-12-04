@@ -52,3 +52,23 @@ test('encoded and double-slash paths cannot select an alternative upstream',asyn
     return new Response('ok');
   });
 });
+
+test('authenticated audio range and HEAD preserve the exact length and media headers',async()=>{
+  for(const method of ['GET','HEAD']){
+    const bytes=new Uint8Array([79,103,103,83]);
+    const response=await forward(new Request(host+'/api/chat-media?id=fixture',{method,headers:{range:'bytes=0-3',cookie:'__Host-cc_session=fixture'}}),async(url,options)=>{
+      assert.equal(options.headers.get('range'),'bytes=0-3');
+      assert.equal(options.headers.get('cookie'),'__Host-cc_session=fixture');
+      return new Response(method==='HEAD'?null:bytes,{status:206,headers:{'content-type':'audio/ogg','content-range':'bytes 0-3/64','content-length':'4','accept-ranges':'bytes'}});
+    });
+    assert.equal(response.status,206);
+    assert.equal(response.headers.get('content-length'),'4');
+    assert.equal(response.headers.get('content-range'),'bytes 0-3/64');
+    assert.equal(response.headers.get('content-type'),'audio/ogg');
+    assert.equal(response.headers.get('accept-ranges'),'bytes');
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal((await response.arrayBuffer()).byteLength,method==='HEAD'?0:4);
+  }
+  const compressed=await forward(new Request(host+'/api/chat-media?id=fixture'),async()=>new Response('decoded',{headers:{'content-encoding':'gzip','content-length':'3'}}));
+  assert.equal(compressed.headers.get('content-length'),null);
+});

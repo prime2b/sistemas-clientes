@@ -14,6 +14,7 @@ export async function POST(request:Request){
    case 'begin':{const raw=await boundedBody(request,8192);let parsed;try{parsed=JSON.parse(new TextDecoder().decode(raw));}catch{throw new MediaError('Dados de envio inválidos.');}if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new MediaError('Dados de envio inválidos.');return json(await beginUpload(user,parsed));}
    case 'send':return json(await sendUpload(user,id));
    case 'cancel':return json(await cancelUpload(user,id));
+   case 'transcribe':{const {media,row}=await readMessageMedia(user,id);if(media.kind!=='audio'||media.state!=='ready')throw new MediaError('O áudio ainda não está disponível.',409);const {transcribeAudio}=await import('../../../lib/server/ceci-audio');try{await transcribeAudio(row.id,AbortSignal.timeout(25000),true);return json({ok:true});}catch{throw new MediaError('Não foi possível transcrever este áudio. Você ainda pode ouvi-lo.',502);}}
    case 'retry':{const {media}=await readMessageMedia(user,id);if(media.state==='ready')return json({ok:true});return json({ok:await archiveIncomingMedia(id)});}
    default:return json({error:'Ação inválida.'},400);
   }

@@ -204,6 +204,20 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     if(Number((await latestCeciInbound(id))?.seq)!==target)throw new Error('CECI_SUPERSEDED');
   };
   await active();
+  // Convert all unanswered voice fragments in this turn before determining the
+  // product or calling the conversation model, retaining the original attachment.
+  if(c.channel==='whatsapp_web'){
+    const firstSeq=Number((await getSetting('ceci:session:'+id))?.firstSeq||0);
+    const answered=Number((await getSetting('ceci:answered:'+id))?.seq||0);
+    const lastAgent=Number((await one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 AND rowid<=?",id,target))?.seq||0);
+    const audio=await all("SELECT id FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
+    if(audio.length){const {transcribeAudio}=await import('./ceci-audio');for(const message of audio){await active();await transcribeAudio(message.id,options?.signal||AbortSignal.timeout(25000));}
+      // The same context guard used for the first text also applies to speech.
+      const first=await one("SELECT rowid AS seq,body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid LIMIT 1",id);
+      if(Number(first?.seq)===target&&audio.length===1){const {continuationWithoutContext}=await import('./zapi-inbox');if(continuationWithoutContext(String(first?.body||'')))throw new Error('CECI_AUDIO_CONTEXT');}
+    }
+  }
+  await active();
   const identity=await identifyMercadoPhoneCustomer(id);
   await active();
   c=(await one('SELECT * FROM conversations WHERE id=?',id))!;

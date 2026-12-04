@@ -13,9 +13,9 @@ const sourceKey=(id:string)=>'media:source:'+id;
 const safeId=(id:string)=>/^[a-zA-Z0-9_-]{1,160}$/.test(id);
 export class MediaError extends Error{status:number;constructor(message:string,status=400){super(message);this.status=status;}}
 const storage=()=>{const b=bucket();if(!b)throw new MediaError('O armazenamento de anexos está indisponível. Tente novamente.',503);return b;};
-export function providerMediaUrl(value:unknown){try{const u=new URL(String(value||''));if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>6000)return '';const h=u.hostname.toLowerCase();return /(^|\.)(z-api\.io|z-api\.com\.br)$/.test(h)||['storage.googleapis.com','firebasestorage.googleapis.com'].includes(h)||/^[a-z0-9.-]+\.storage\.googleapis\.com$/.test(h)||/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(h)?u.href:'';}catch{return '';}}
-const safeMime=(value:unknown)=>String(value||'').toLowerCase().split(';')[0].trim();
-const inlineMimes=new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/ogg','audio/mpeg','audio/mp4','audio/wav','audio/webm','audio/aac','application/pdf']);
+export function providerMediaUrl(value:unknown){try{const u=new URL(String(value||''));if(u.protocol!=='https:'||u.username||u.password||u.port||u.href.length>6000)return '';const h=u.hostname.toLowerCase();return (/^f[0-9]+\.backblazeb2\.com$/.test(h)&&/^\/file\/temp-file-download\/instances\/[A-Za-z0-9_-]+\//.test(u.pathname))||/(^|\.)(z-api\.io|z-api\.com\.br)$/.test(h)||['storage.googleapis.com','firebasestorage.googleapis.com'].includes(h)||/^[a-z0-9.-]+\.storage\.googleapis\.com$/.test(h)||/^(?:[a-z0-9.-]+\.)?s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com$/.test(h)?u.href:'';}catch{return '';}}
+const safeMime=(value:unknown)=>{const mime=String(value||'').toLowerCase().split(';')[0].trim();return ({'audio/opus':'audio/ogg','application/ogg':'audio/ogg','audio/x-wav':'audio/wav','audio/mp3':'audio/mpeg','audio/x-m4a':'audio/mp4','audio/x-flac':'audio/flac'} as Record<string,string>)[mime]||mime;};
+const inlineMimes=new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime','audio/ogg','audio/mpeg','audio/mp4','audio/wav','audio/webm','audio/aac','audio/flac','application/pdf']);
 const readableMime=(mime:string)=>inlineMimes.has(mime)?mime:'application/octet-stream';
 function contentLooksValid(bytes:Uint8Array,mime:string){
  const a=bytes,ascii=(start:number,length:number)=>String.fromCharCode(...a.subarray(start,start+length));
@@ -24,6 +24,7 @@ function contentLooksValid(bytes:Uint8Array,mime:string){
  if(mime==='image/png')return ascii(1,3)==='PNG'&&a[0]===137;
  if(mime==='image/gif')return ['GIF87a','GIF89a'].includes(ascii(0,6));
  if(mime==='image/webp')return ascii(0,4)==='RIFF'&&ascii(8,4)==='WEBP';
+ if(mime==='audio/flac')return ascii(0,4)==='fLaC';
  if(mime==='audio/ogg')return ascii(0,4)==='OggS';
  if(mime==='audio/mpeg')return ascii(0,3)==='ID3'||a[0]===255&&(a[1]&224)===224;
  if(mime==='audio/wav')return ascii(0,4)==='RIFF'&&ascii(8,4)==='WAVE';
@@ -61,7 +62,7 @@ export async function rememberIncomingMedia(id:string,attachment:{media:ChatMedi
  if(attachment.source)await core.setting(sourceKey(id),{url:attachment.source,at:Date.now()});
  return attachment.media;
 }
-export async function archiveIncomingMedia(id:string){
+export async function archiveIncomingMedia(id:string,signal?:AbortSignal){
  if(!safeId(id))return false;
  const row=await core.one("SELECT media_data FROM messages WHERE id=? AND deleted_at=0",id),media=parseMedia(row?.media_data);if(!media||media.state==='ready')return media?.state==='ready';
  const source=await core.getSetting(sourceKey(id)),url=providerMediaUrl(source?.url);if(!url)return false;
@@ -70,7 +71,7 @@ export async function archiveIncomingMedia(id:string){
  const lock=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE COALESCE(CAST(json_extract(settings.value,'$.expires') AS INTEGER),0)<?",lease,JSON.stringify({owner,expires:at+45000}),at);if(!lock.meta.changes)return false;
  try{
   const b=storage();
-  const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(18000)});if(!response.ok)throw new MediaError('Arquivo indisponível na Z-API.',502);
+  const response=await fetch(url,{redirect:'manual',signal:AbortSignal.any([AbortSignal.timeout(18000),...(signal?[signal]:[])])});if(!response.ok)throw new MediaError('Arquivo indisponível na Z-API.',502);
   const bytes=await boundedBody(response,MAX_MEDIA_BYTES);
   const delivered=safeMime(response.headers.get('content-type'));let mime=media.mime;
   if(media.kind!=='document'&&delivered.startsWith(media.kind==='sticker'?'image/':media.kind+'/')&&inlineMimes.has(delivered))mime=delivered;
@@ -78,7 +79,8 @@ export async function archiveIncomingMedia(id:string){
   if(!contentLooksValid(bytes,mime)&&media.kind!=='document'){const inferred=[...inlineMimes].filter(t=>t.startsWith(media.kind==='sticker'?'image/':media.kind+'/')).find(t=>contentLooksValid(bytes,t));if(inferred)mime=inferred;}
   if(!contentLooksValid(bytes,mime))throw new MediaError('O arquivo retornado não corresponde ao formato informado.');
   await b.put(fileKey(id),bytes,{httpMetadata:{contentType:readableMime(mime)}});
-  const ready={...media,mime,size:bytes.byteLength,state:'ready',canRetry:false,detail:undefined};
+  const actual=media.kind==='audio'?{name:cleanFilename(media.name.replace(/\.[a-z0-9]{1,8}$/i,'')+'.'+mimeExtension(mime))}:{};
+  const ready={...media,...actual,mime,size:bytes.byteLength,state:'ready',canRetry:false,detail:undefined};
   const result=await core.run('UPDATE messages SET media_data=? WHERE id=? AND deleted_at=0',JSON.stringify(ready),id);
   if(!result.meta.changes)await b.delete(fileKey(id));
   await core.run('DELETE FROM settings WHERE key=?',sourceKey(id));return !!result.meta.changes;
@@ -116,6 +118,12 @@ export async function serveMedia(user:AppUser,request:Request,id:string,download
  const headers=new Headers({'Content-Type':mime,'Content-Length':String(range?.length||head.size),'Content-Disposition':disposition+"; filename*=UTF-8''"+encodeURIComponent(cleanFilename(media.name)).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),'Accept-Ranges':'bytes','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'});
  if(range)headers.set('Content-Range',`bytes ${range.offset}-${range.offset+range.length-1}/${head.size}`);
  return new Response(object?.body||null,{status:range?206:200,headers});
+}
+export async function readAudioFile(id:string){
+ const row=await core.one("SELECT media_data FROM messages WHERE id=? AND role='user' AND deleted_at=0",id),media=parseMedia(row?.media_data);
+ if(!media||media.kind!=='audio'||media.state!=='ready')return null;
+ const object=await storage().get(fileKey(id));if(!object||object.size>MAX_MEDIA_BYTES||object.size<=0)return null;
+ return {media,bytes:await object.arrayBuffer()};
 }
 export async function cleanupUploadParts(id:string,size:number){const b=bucket();if(!b)return;const count=Math.ceil(size/MEDIA_CHUNK_BYTES);if(count>0&&count<=8)await b.delete(Array.from({length:count},(_,i)=>partKey(id,i)));}
 export async function cleanupExpiredUploads(){

@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 97.
-- Commit de origem: `54a3ab70d7a63ce250b3874e447cfc45e5427b04`.
+- Sites: versão 98.
+- Commit de origem: `5e8bac6c1b2c654265859f3cffa50c078ec35a79`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Áudio, reprodução e transcrição da Ceci
+
+A versão 98 aceita o endereço Backblaze documentado pela Z-API, arquiva o áudio privado com MIME correto e preserva o comprimento dos intervalos no gateway. A Ceci transcreve áudios de conversas elegíveis com gpt-transcribe e usa o texto como contexto para a cotação e encaminhamento, mantendo seu modelo de diálogo. A equipe pode transcrever manualmente em conversas humanas, sem disparar novas respostas. Arquivos históricos cuja origem foi descartada precisam de reenvio. Testes de rotas reais/compiladas, catálogo, deduplicação, transcrição, controle de propriedade e gateway passaram com serviços simulados; requer confirmação com áudio real da central.
 
 ## Navegação lateral sem barra visível
 

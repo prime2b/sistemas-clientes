@@ -1,6 +1,6 @@
 {
-  "version": 97,
-  "sourceCommit": "54a3ab70d7a63ce250b3874e447cfc45e5427b04",
-  "release": "menu-lateral-rolagem-sem-barra-visivel",
+  "version": 98,
+  "sourceCommit": "5e8bac6c1b2c654265859f3cffa50c078ec35a79",
+  "release": "Corrige áudio Z-API, transcrição Ceci e reprodução",
   "date": "2026-12-04"
 }
