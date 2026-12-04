@@ -1,4 +1,4 @@
-import {openingGreeting} from './ceci-policy';
+import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
 import {initialProductQueries} from './ceci-search';
@@ -51,13 +51,15 @@ export async function config(){
 }
 export async function setting(key:string,value:unknown){await run('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,JSON.stringify(value));}
 export async function getSetting(key:string){const r=await one('SELECT value FROM settings WHERE key=?',key);return r?JSON.parse(r.value):null;}
-export async function saveConfig(value:Record<string,unknown>){
+export async function saveConfig(value:Record<string,unknown>,intent?:{paused:boolean;instanceId:string}){
   const previous=await config();
   const next={...value,team:normalizeTeam(value.team)};
   const oldTeam=previous.team as string[],newTeam=next.team as string[];
   const remap=db().prepare("UPDATE conversations SET assigned=CASE assigned WHEN ? THEN ? WHEN ? THEN ? WHEN ? THEN ? ELSE assigned END WHERE status!='closed' AND assigned IN (?,?,?)")
     .bind(oldTeam[0],newTeam[0],oldTeam[1],newTeam[1],oldTeam[2],newTeam[2],...oldTeam);
-  await db().batch([remap,db().prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('config',JSON.stringify(next))]);
+  const statements=[remap,db().prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('config',JSON.stringify(next))];
+  if(intent){const at=Date.now();for(const [key,value] of [['ceci:manualPause',intent.paused],[CECI_ACTIVATION_POLICY_KEY,{revision:CECI_ACTIVATION_POLICY,source:'operator',at}],['zapi:startOnConnect',{instanceId:intent.instanceId,pending:false,at}]] as const)statements.push(db().prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(key,JSON.stringify(value)));}
+  await db().batch(statements);
 }
 export async function routeToAttendant(id:string,teamValue:unknown){
   const team=normalizeTeam(teamValue);

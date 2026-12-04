@@ -1,3 +1,5 @@
+export const CECI_ACTIVATION_POLICY='connected-auto-v2';
+export const CECI_ACTIVATION_POLICY_KEY='ceci:activationPolicy';
 export const CECI_SESSION_IDLE_MS=24*60*60*1000;
 export function shouldRestartWithCeci(conversation:{status:string;assigned:string;claimed_at?:number},enabled:boolean,hasText:boolean,agentHasReplied:boolean,sharedInbox=false,activity?:{lastInteraction:number;now:number}){
   if(!enabled||!hasText)return false;

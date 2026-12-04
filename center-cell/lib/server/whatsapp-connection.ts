@@ -1,5 +1,6 @@
 import * as core from './core';
 import {prepareZapiInbox,resetInboxBoundary} from './zapi-inbox';
+import {CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 
 /** Shared connection alerts. Legacy UAZAPI checks cannot validate a Z-API session. */
 export async function recordZapiConnection(state:string,instanceId:string,reason='',manual=false,options?:{preservePause?:boolean}){
@@ -15,7 +16,7 @@ export async function recordZapiConnection(state:string,instanceId:string,reason
  if(connected){
   await core.setting('whatsapp:manualDisconnectAt',0);await core.setting('whatsapp:disconnectAlert',null);
   const zapi=await import('./zapi');
-  if(options?.preservePause&&await core.getSetting('ceci:manualPause'))await zapi.cancelCeciOnConnect();
+  if(options?.preservePause&&await core.getSetting('ceci:manualPause')){await core.setting(CECI_ACTIVATION_POLICY_KEY,{revision:CECI_ACTIVATION_POLICY,source:'preserved-pause',at});await zapi.cancelCeciOnConnect();}
   try{
    const start=await core.getSetting('zapi:startOnConnect'),cfg=await core.config();
    // Each newly confirmed connection, including automatic reconnect, adopts
@@ -30,7 +31,7 @@ export async function recordZapiConnection(state:string,instanceId:string,reason
    await zapi.setup();
    await prepareZapiInbox(instanceId);
    const {activateCeciForInbound}=await import('./ceci-inbound');
-   await activateCeciForInbound(await core.config());
+   await activateCeciForInbound(await core.config(),options);
    await core.setting('zapi:startupError',null);
   }catch{await core.setting('zapi:startupError',{at:Date.now(),message:'Não foi possível preparar o recebimento. Use Reparar recebimento para tentar novamente.'});console.warn('zapi_startup_pending');}
  }

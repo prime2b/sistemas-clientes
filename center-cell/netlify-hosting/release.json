@@ -1,6 +1,6 @@
 {
-  "version": 99,
-  "sourceCommit": "a467b6b5739126ac1d12b4168e61ec21dff8383d",
-  "release": "Resposta rápida, nova sessão após exclusão e ativação ao reconectar",
+  "version": 100,
+  "sourceCommit": "66672cab03dbe401d5ddf679786390c5e3586e9e",
+  "release": "Recuperação automática da Ceci em sessão já conectada",
   "date": "2026-12-04"
 }

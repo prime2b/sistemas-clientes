@@ -2,7 +2,7 @@ import * as core from './core';
 import {drainCeci} from './ceci-queue';
 import {integrationStatus} from './integrations';
 import * as zapi from './zapi';
-import {ceciAutomationReadiness} from './ceci-activation';
+import {ceciAutomationReadiness,adoptConnectedActivationPolicy} from './ceci-activation';
 import {productionIncident,blockProduction} from './ceci-production-health';
 import {ceciDiagnostic} from '../ceci-diagnostics';
 
@@ -11,14 +11,20 @@ const foregroundBudgetMs=60_000;
 
 // A connection or credential update pauses the old configuration. Once both
 // services are usable, the next real inbound message starts the assistant.
-// An explicit pause in the chatbot panel always wins.
-export async function activateCeciForInbound(cfg:Record<string,any>){
-  if(await core.getSetting('ceci:manualPause'))return false;
+// A later explicit pause wins for that connection. The legacy pause is adopted once.
+export async function activateCeciForInbound(cfg:Record<string,any>,options?:{preservePause?:boolean}){
   if(cfg.whatsappMode==='web'){
     if(!(await ceciAutomationReadiness(cfg)).ready)return false;
+    if(!options?.preservePause)await adoptConnectedActivationPolicy();
+    if(await core.getSetting('ceci:manualPause'))return false;
     if(cfg.enabled)return true;
+    // Change only the enabled flag, preserving concurrent persona edits and
+    // an explicit new pause saved during the readiness check.
+    await core.run("UPDATE settings SET value=json_set(value,'$.enabled',json('true')) WHERE key='config' AND json_extract(value,'$.whatsappMode')='web' AND NOT EXISTS(SELECT 1 FROM settings WHERE key='ceci:manualPause' AND value='true') AND NOT EXISTS(SELECT 1 FROM settings WHERE key='ceci:productionIncident' AND json_extract(value,'$.active')=1)");
+    cfg.enabled=!!(await core.config()).enabled;
+    return cfg.enabled&&!await core.getSetting('ceci:manualPause')&&!await productionIncident();
   }else{
-    if(await productionIncident())return false;
+    if(await core.getSetting('ceci:manualPause')||await productionIncident())return false;
     if(cfg.enabled)return true;
     if(!(await integrationStatus(cfg)).ready)return false;
   }

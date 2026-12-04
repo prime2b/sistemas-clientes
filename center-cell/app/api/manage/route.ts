@@ -1,3 +1,4 @@
+import {reconcileConnectedCeci} from '../../../lib/server/ceci-activation';
 import {sharedGet,sharedPost,sharedActions,listSharedConversations} from '../../../lib/server/shared-inbox';
 import {TEST_MODEL,testModels} from '../../../lib/playground-economy';
 import {createTestPolicy,getTestPolicy,testUsage} from '../../../lib/server/playground-meter';
@@ -83,7 +84,8 @@ export async function GET(request:Request){
       const currentFingerprint=test?await signature('internal',await core.config()):'';
       return json({retryable:id?await canResumeCeciValidation(id):false,messages:await core.all('SELECT * FROM messages WHERE conversation_id=? AND deleted_at=0 ORDER BY created,rowid',id),conversation,...(test?{testPolicy:await getTestPolicy(id!),usage:await testUsage(id!),configurationChanged:!!snapshot&&snapshot.fingerprint!==currentFingerprint,diagnostic:retry?{...retry,...modelDiagnostic,attempts:retry.attempts,message:ceciDiagnostic(retry.reason)}:null,review:review?{...review,current:review.fingerprint===currentFingerprint}:null,state:await core.getSetting('playground:state:'+id)}:{})});
     }
-    const cfg=await core.config();
+    const {waitUntil}=await import('cloudflare:workers');
+    const cfg=await reconcileConnectedCeci(waitUntil);
     const navigation={
       conversationsWaiting:Number((await core.one("SELECT COUNT(*) AS count FROM conversations c WHERE c.channel!='test' AND c.status='human' AND c.archived_at=0 AND c.last_inbound>0 AND c.last_inbound>(SELECT COALESCE(MAX(created),0) FROM messages m WHERE m.conversation_id=c.id AND m.role='agent' AND m.deleted_at=0)"))?.count||0),
       quotesOpen:Number((await core.one("SELECT COUNT(*) AS count FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.channel!='test' AND m.deleted_at=0 AND m.created>? AND CASE WHEN json_valid(m.card_data) THEN json_extract(m.card_data,'$.type') ELSE NULL END='quote' AND CASE WHEN json_valid(m.card_data) THEN json_extract(m.card_data,'$.status') ELSE NULL END='awaiting'",Date.now()-15*60_000))?.count||0),
@@ -110,12 +112,12 @@ export async function POST(request:Request){
       case 'config':{
         const previous=await core.config();
         const agentChanged=(['name','greeting','instructions','handoff','model'] as const).some(key=>previous[key]!==a.config[key]);
-        const pausedForValidation=agentChanged&&a.config.enabled;
-        const next=pausedForValidation?{...a.config,enabled:false}:a.config;
-        if(next.enabled){const status=await integrationStatus(next);if(!(next.whatsappMode==='web'?status.automation?.ready:status.ready))return json({error:'Conclua as conexões e a sincronização do catálogo em Integrações antes de ligar o atendimento automático.'},409);}
-        await core.saveConfig(next);
-        // Only the explicit automation switch is a manual pause. Validation must resume automatically.
-        if(a.automationIntent){await core.setting('ceci:manualPause',!a.config.enabled);await zapi.cancelCeciOnConnect();}
+        const requestedEnabled=a.automationIntent?a.config.enabled:previous.enabled;
+        const pausedForValidation=agentChanged&&requestedEnabled;
+        const next={...a.config,enabled:pausedForValidation?false:requestedEnabled};
+        if(next.enabled&&a.automationIntent){const status=await integrationStatus(next);if(!(next.whatsappMode==='web'?status.automation?.ready:status.ready))return json({error:'Conclua as conexões e a sincronização do catálogo em Integrações antes de ligar o atendimento automático.'},409);}
+        // A stale settings form or a persona edit cannot manufacture a manual pause.
+        await core.saveConfig(next,a.automationIntent?{paused:!a.config.enabled,instanceId:await zapi.instanceId()}:undefined);
         return json({ok:true,pausedForValidation});
       }
       case 'secret':

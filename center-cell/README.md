@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 99.
-- Commit de origem: `a467b6b5739126ac1d12b4168e61ec21dff8383d`.
+- Sites: versão 100.
+- Commit de origem: `66672cab03dbe401d5ddf679786390c5e3586e9e`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Recuperação da ativação em sessão já conectada
+
+A versão 100 adota automaticamente a política de produção em sessões já conectadas com pausa legada, em uma transação após verificar os requisitos. O painel, o receptor e o worker programado reconciliam a ativação; verificações do estado da Z-API são limitadas. Configuração persistida e estado real orientam o banner e o menu, sem confundir validação de playground com produção. Edições comuns e rascunhos antigos não geram pausa manual. Uma pausa explícita posterior permanece até a próxima conexão real ou ativação intencional; a rotação de token a preserva. Testes do cenário de sessão já conectada, reconexão, pausa, bloqueios e interface passaram, inclusive nas rotas compiladas. Nenhuma conversa antiga é respondida espontaneamente.
 
 ## Atendimento rápido e ativação automática
 

@@ -2,6 +2,7 @@ import * as core from './core';
 import * as zapi from './zapi';
 import {productionIncident} from './ceci-production-health';
 import {inboxBoundary} from './zapi-inbox';
+import {CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 
 /** Runtime prerequisites, independent of historical test/first-message badges. */
 export async function ceciAutomationReadiness(cfg:Record<string,any>){
@@ -19,4 +20,41 @@ export async function ceciAutomationReadiness(cfg:Record<string,any>){
  if(!connection?.connected)blockers.push('Conecte o WhatsApp pelo QR Code.');
  else if(!(await inboxBoundary(instance))?.ready)blockers.push('Protegendo as conversas existentes do WhatsApp. Aguarde a preparação da fila.');
  return {ready:blockers.length===0,blockers,incident};
+}
+
+export async function activationPolicyCurrent(){return (await core.getSetting(CECI_ACTIVATION_POLICY_KEY))?.revision===CECI_ACTIVATION_POLICY;}
+/** One-time adoption requested by the owner: clear obsolete pause only after
+ * confirmed connected readiness. A new operator intent is atomic with its marker. */
+export async function adoptConnectedActivationPolicy(){
+ if(await activationPolicyCurrent())return;
+ const at=Date.now(),instance=await zapi.instanceId();
+ const write=core.db().prepare("INSERT INTO settings(key,value) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM settings WHERE key=? AND json_extract(value,'$.revision')=?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+ await core.db().batch([
+  write.bind('ceci:manualPause','false',CECI_ACTIVATION_POLICY_KEY,CECI_ACTIVATION_POLICY),
+  write.bind('zapi:startOnConnect',JSON.stringify({instanceId:instance,pending:false,at}),CECI_ACTIVATION_POLICY_KEY,CECI_ACTIVATION_POLICY),
+  core.db().prepare("UPDATE settings SET value=json_set(value,'$.enabled',json('true')) WHERE key='config' AND json_extract(value,'$.whatsappMode')='web' AND NOT EXISTS(SELECT 1 FROM settings WHERE key=? AND json_extract(value,'$.revision')=?) AND NOT EXISTS(SELECT 1 FROM settings WHERE key='ceci:productionIncident' AND json_extract(value,'$.active')=1)").bind(CECI_ACTIVATION_POLICY_KEY,CECI_ACTIVATION_POLICY),
+  write.bind(CECI_ACTIVATION_POLICY_KEY,JSON.stringify({revision:CECI_ACTIVATION_POLICY,source:'connected-adoption',at}),CECI_ACTIVATION_POLICY_KEY,CECI_ACTIVATION_POLICY)
+ ]);
+}
+/** Refresh a missed connection callback in the authenticated dashboard or
+ * existing scheduled worker. Lease keeps polling bounded across all operators. */
+export async function reconcileConnectedCeci(defer?:(task:Promise<void>)=>void){
+ let cfg=await core.config();if(cfg.whatsappMode!=='web'||!await zapi.credentialsReady())return cfg;
+ const [connection,current,paused]=await Promise.all([zapi.connection(),activationPolicyCurrent(),core.getSetting('ceci:manualPause')]);
+ const fresh=!!connection&&Date.now()-Number(connection.at||0)<60_000;
+ let needPrepare=false;
+ if(fresh&&connection?.connected){
+  if(!current||!cfg.enabled&&!paused){const {activateCeciForInbound}=await import('./ceci-inbound');if(await activateCeciForInbound(cfg))return core.config();}
+  const [webhook,boundary]=await Promise.all([zapi.webhookConfigured(),inboxBoundary(await zapi.instanceId())]);needPrepare=!webhook||!boundary?.ready;
+ }
+ if(!fresh||needPrepare){
+  const now=Date.now(),lease='ceci:connectionReconcile',claim=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE COALESCE(CAST(json_extract(settings.value,'$.expires') AS INTEGER),0)<?",lease,JSON.stringify({expires:now+(needPrepare?15_000:60_000)}),now);
+  if(claim.meta.changes){
+   const task=zapi.status().then(()=>{}).catch(()=>{console.warn('ceci_connection_reconcile_pending');});
+   // The first adoption returns the confirmed state rather than a stale paused
+   // value. Later routine status checks run in the background.
+   if(defer&&current)defer(task);else{await task;cfg=await core.config();}
+  }
+ }
+ return cfg;
 }

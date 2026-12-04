@@ -72,6 +72,10 @@ const delivered=renderToStaticMarkup(createElement(InboxView,{...props,messages:
 const read=renderToStaticMarkup(createElement(InboxView,{...props,messages:[{...props.messages[0],status:'read'}]}));assert.match(read,/aria-label="Lida pelo cliente"/);assert.match(read,/cx-receipt read/);
 const empty=renderToStaticMarkup(createElement(InboxView,{...props,selected:'',conversation:undefined,messages:[]}));assert.match(empty,/Selecione uma conversa para começar/);assert.match(empty,/Visão geral da central/);assert.ok(!empty.includes('PRÓXIMA DA FILA'));
 console.log('PASS WhatsApp presentation: compact composer, actual sender, truthful sent/delivered/read receipts and quiet empty state with overview access');
+const liveInbox=renderToStaticMarkup(createElement(InboxView,{...props,isAdmin:true,cfg:{...props.cfg,enabled:false},data:{...props.data,config:{enabled:true},ceciPaused:false,activation:{automation:{ready:true,blockers:[]}}}}));assert.doesNotMatch(liveInbox,/class="cx-connection-details"/,'persisted live state overrides a stale config draft');
+const pausedInbox=renderToStaticMarkup(createElement(InboxView,{...props,isAdmin:true,data:{...props.data,config:{enabled:true},ceciPaused:true,activation:{automation:{ready:true,blockers:[]}}}}));assert.match(pausedInbox,/Ceci pausada em produção/);
+const startingInbox=renderToStaticMarkup(createElement(InboxView,{...props,isAdmin:true,data:{...props.data,config:{enabled:false},ceciPaused:false,activation:{automation:{ready:true,blockers:[]}}}}));assert.match(startingInbox,/Ativando a Ceci/);assert.doesNotMatch(startingInbox,/A ativação do canal é feita em Configurações/);
+console.log('PASS screenshot status: real production flag, pause and automatic startup shown separately from local draft');
 
 const {default:WhatsAppPhone}=await import('../app/playground/whatsapp-phone.tsx');
 const phoneProps={messages:[],text:'',onText:noop,onSend:noop,onBack:noop,disabled:true,typing:true,clock:Date.now(),handoff:true};

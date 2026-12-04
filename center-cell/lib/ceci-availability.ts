@@ -1,4 +1,4 @@
-type State={config?:{enabled?:boolean};secrets?:{OPENAI_API_KEY?:boolean};ceciPaused?:boolean;ceciReply?:{state?:string};activation?:{ready?:boolean;automation?:{ready:boolean;blockers:string[];incident?:{reason:string;at:number;message:string}|null};agent?:{validated:boolean;productionValidated:boolean;model?:string|null;mode?:string|null};steps?:{id:string;done:boolean;detail?:string}[]}};
+type State={whatsappReady?:boolean;config?:{enabled?:boolean};secrets?:{OPENAI_API_KEY?:boolean};ceciPaused?:boolean;ceciReply?:{state?:string};activation?:{ready?:boolean;connections?:{whatsapp?:{connected:boolean}};automation?:{ready:boolean;blockers:string[];incident?:{reason:string;at:number;message:string}|null};agent?:{validated:boolean;productionValidated:boolean;model?:string|null;mode?:string|null};steps?:{id:string;done:boolean;detail?:string}[]}};
 /** Agent validation and production-channel availability are separate states. */
 export function ceciAvailability(data:State|null){
  if(!data)return {label:'Carregando',tone:'pausada',detail:'Consultando o estado da Ceci.',internalReady:false};
@@ -10,6 +10,10 @@ export function ceciAvailability(data:State|null){
  const live=!!data.config?.enabled&&!data.ceciPaused&&(data.activation?.automation?.ready??!!data.activation?.ready);
  if(live)return {label:'Ativa',tone:'ativa',detail:data.ceciReply?.state==='retryable'?'Atendimento de produção ligado. Uma conversa precisa de revisão; consulte os atendimentos.':'Atendimento automático no WhatsApp ligado. A Ceci inicia novas conversas ao receber uma mensagem.',internalReady:true};
  const internalReady=data.activation?.agent?.validated??(steps.length?done('openai')&&done('internal'):!!data.activation?.ready);
+ const connected=data.whatsappReady??data.activation?.connections?.whatsapp?.connected??done('whatsapp');
+ const proof=internalReady?(data.activation?.agent?.mode==='economic'?'Playground econômico validado com '+data.activation.agent.model+'. ':'Playground validado. '):'';
+ if(connected&&data.ceciPaused)return {label:'Pausada',tone:'pausada',detail:proof+'Atendimento automático de produção pausado.',internalReady};
+ if(connected&&data.activation?.automation)return data.activation.automation.ready?{label:'Ativando',tone:'pausada',detail:'Ativação automática do WhatsApp em andamento.',internalReady}:{label:'Pendente',tone:'pausada',detail:data.activation.automation.blockers[0]||'Preparando o atendimento de produção.',internalReady};
  if(!internalReady)return {label:'Validar',tone:'pausada',detail:steps.find(step=>['openai','internal'].includes(step.id)&&!step.done)?.detail||'Valide o acesso à IA e a resposta no playground. O WhatsApp não é necessário para o teste interno.',internalReady:false};
  return {label:'Validada',tone:'ativa',detail:(data.activation?.agent?.mode==='economic'?'Resposta validada no playground econômico com '+data.activation.agent.model+'. A homologação com o modelo de produção é acompanhada separadamente. ':'Ceci validada no playground. ')+(data.ceciPaused?'O atendimento automático de produção está desligado.':!done('whatsapp')?'A preparação do WhatsApp de produção ainda tem etapas pendentes.':'A ativação do atendimento de produção ainda tem etapas pendentes.'),internalReady:true};
 }
