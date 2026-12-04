@@ -3,8 +3,8 @@ import {recordZapiConnection} from './whatsapp-connection';
 
 const HOST='https://api.z-api.io';
 export async function instanceId(){return String(await core.secret('ZAPI_INSTANCE_ID')).trim().toUpperCase();}
-export async function credentialsReady(){return !!(await instanceId()&&await core.secret('ZAPI_INSTANCE_TOKEN')&&await core.secret('ZAPI_CLIENT_TOKEN'));}
-export async function connection(){const saved=await core.getSetting('check:whatsappWeb');return saved?.provider==='zapi'&&saved.instanceId===await instanceId()?saved:null;}
+export async function credentialsReady(){const values=await Promise.all([instanceId(),core.secret('ZAPI_INSTANCE_TOKEN'),core.secret('ZAPI_CLIENT_TOKEN')]);return values.every(Boolean);}
+export async function connection(){const [saved,instance]=await Promise.all([core.getSetting('check:whatsappWeb'),instanceId()]);return saved?.provider==='zapi'&&saved.instanceId===instance?saved:null;}
 export async function received(){const saved=await core.getSetting('check:whatsappWebReceived');return saved?.provider==='zapi'&&saved.instanceId===await instanceId()?saved:null;}
 async function fingerprint(){const values=await Promise.all(['ZAPI_INSTANCE_ID','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN','ZAPI_WEBHOOK_SECRET'].map(core.secret));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['received-delivery-human-v3',...values,core.runtime.ZAPI_WEBHOOK_URL]))))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 export async function webhookConfigured(){const saved=await core.getSetting('zapi:webhooks');return !!saved?.ok&&saved.fingerprint===await fingerprint();}

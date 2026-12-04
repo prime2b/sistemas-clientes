@@ -1,6 +1,6 @@
 {
-  "version": 98,
-  "sourceCommit": "5e8bac6c1b2c654265859f3cffa50c078ec35a79",
-  "release": "Corrige áudio Z-API, transcrição Ceci e reprodução",
+  "version": 99,
+  "sourceCommit": "a467b6b5739126ac1d12b4168e61ec21dff8383d",
+  "release": "Resposta rápida, nova sessão após exclusão e ativação ao reconectar",
   "date": "2026-12-04"
 }

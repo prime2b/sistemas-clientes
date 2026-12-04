@@ -15,10 +15,11 @@ const DB={prepare:q=>new Statement(q),batch:async ss=>{sql.exec('BEGIN');try{con
 const instance='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',phone='5517999990000';
 globalThis.__zapiTasks=[];globalThis.__zapiFixture={DB,ZAPI_INSTANCE_ID:instance,ZAPI_INSTANCE_TOKEN:'fixture-instance-token',ZAPI_CLIENT_TOKEN:'fixture-client-token',ZAPI_WEBHOOK_SECRET:'fixture-callback-secret',ZAPI_WEBHOOK_URL:'https://fixture.test/api/z-api/events',OPENAI_API_KEY:'fixture-ai-key',MERCADOPHONE_API_KEY:'fixture-erp-key'};
 const core=await import('../lib/server/core.ts'),zapi=await import('../lib/server/zapi.ts'),hooks=process.env.ZAPI_EVENTS_COMPILED==='1'?await import(new URL('../dist/server/_next/static/'+readdirSync(new URL('../dist/server/_next/static/',import.meta.url)).find(name=>name.endsWith('.js')&&readFileSync(new URL('../dist/server/_next/static/'+name,import.meta.url),'utf8').includes('zapi_webhook_processing_failed')),import.meta.url)):await import('../app/api/z-api/events/route.ts'),pair=process.env.ZAPI_PAIR_COMPILED==='1'?await import(new URL('../dist/server/_next/static/'+readdirSync(new URL('../dist/server/_next/static/',import.meta.url)).find(name=>name.endsWith('.js')&&readFileSync(new URL('../dist/server/_next/static/'+name,import.meta.url),'utf8').includes('QR Code pronto. O recebimento está sendo preparado em segundo plano.')),import.meta.url)):await import('../app/api/whatsapp-web/route.ts'),auth=await import('../lib/server/app-auth.ts');
-let connected=false,calls=[],sends=[],modelCalls=0,modelInputs=[],statusOverride=null,statusHttp=200,qrFailure=false,webhookFailure=false,webhookGate=null,chatRows=[],modelFailure=false,chatFailure=false;
+let connected=false,calls=[],sends=[],modelCalls=0,modelInputs=[],statusOverride=null,statusHttp=200,qrFailure=false,webhookFailure=false,webhookGate=null,chatRows=[],modelFailure=false,chatFailure=false,erpCalls=0;
 const destinations=new Map([['received-delivery','https://old.test/wrong-receiver']]);
 globalThis.fetch=async(input,init={})=>{
  const u=new URL(String(input));
+ if(u.hostname==='platform.mercadophone.tech'){erpCalls++;if(u.pathname.endsWith('/stores'))return Response.json({stores:[{system_unit_id:4046,name:'Fixture'}]});if(u.pathname.endsWith('/customers'))return Response.json({items:[],total:0,page:1,limit:20});}
  if(u.hostname==='api.z-api.io'){
   assert.equal(init.headers['Client-Token'],'fixture-client-token');assert.equal(init.redirect,'manual');
   assert.ok(u.pathname.startsWith('/instances/'+instance+'/token/fixture-instance-token/'));
@@ -89,8 +90,8 @@ const event=(p,key='fixture-callback-secret')=>hooks.POST(new Request('https://f
 assert.equal((await event(received(),'wrong')).status,403);assert.equal((await event(received({instanceId:'wrong'}))).status,403);
 for(const field of ['fromApi','isGroup','isNewsletter','isEdit','waitingMessage','isStatusReply','broadcast'])assert.equal((await event(received({[field]:true}))).status,200);
 assert.equal((await core.one('SELECT COUNT(*) AS n FROM messages')).n,0);
-const first=received();assert.equal((await event(first)).status,200);await Promise.all(globalThis.__zapiTasks.splice(0));
-assert.equal(sends.length,1);assert.equal(sends[0].phone,phone);assert.match(sends[0].message,/Qual peça/);assert.equal(modelCalls,1);
+const beforeGreetingE=erpCalls;const first=received();assert.equal((await event(first)).status,200);await Promise.all(globalThis.__zapiTasks.splice(0));
+assert.equal(sends.length,1);assert.equal(sends[0].phone,phone);assert.match(sends[0].message,/Qual peça/);assert.equal(modelCalls,1);assert.equal(erpCalls,beforeGreetingE,'Greeting must not wait for ERP');assert.ok(modelInputs.at(-1).tools.every(t=>['responder_cliente','encaminhar_humano'].includes(t.name)));assert.match(modelInputs.at(-1).instructions,/cadastro será consultado/);assert.ok((await core.getSetting('check:ceciReply')).durationMs>=0);
 const c=await core.one("SELECT * FROM conversations WHERE phone=? AND channel='whatsapp_web'",phone);assert.ok(c);assert.equal((await core.getSetting('chatAvatar:'+c.id)).url,'https://pps.whatsapp.net/fixture.jpg');
 assert.equal((await event(first)).status,200);await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,1,'retried inbound must not send a second answer');assert.equal((await core.one("SELECT COUNT(*) AS n FROM messages WHERE role='user'")).n,1);
 const held='zapi:inbound:'+instance+':'+phone;await core.setting(held,{token:'other',expires:Date.now()+30000});const delayed=received();assert.equal((await event(delayed)).status,503);await core.run('DELETE FROM settings WHERE key=?',held);assert.equal((await event(delayed)).status,200);await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal((await core.one('SELECT COUNT(*) AS n FROM conversations WHERE phone=?',phone)).n,1);
@@ -149,6 +150,22 @@ assert.equal((await core.one("SELECT COUNT(*) AS n FROM messages m JOIN conversa
 await event(received({phone:freshPhone}));await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,countBefore+1);assert.equal(modelCalls,modelBefore+1);
 const freshC=await core.one('SELECT * FROM conversations WHERE phone=?',freshPhone);await event(received({phone:freshPhone,fromMe:true,fromApi:true,text:{message:'Echo'}}));assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',freshC.id)).status,'bot');
 console.log('PASS production onboarding: paginated recent chat protection, failed snapshot blocks sending, stale/ambiguous messages stay human, external manual replies win, genuine live new client receives one answer');
+// Explicit deletion must reset the protection of that contact and its observed LID,
+// without responding to a replay of the deleted event or disturbing other customers.
+const deletedChat=await core.one('SELECT * FROM conversations WHERE phone=?',protectedPhone),deleteLid='777777777777777@lid';
+const oldEvent=received({phone:protectedPhone,chatLid:deleteLid,momment:Date.now()-10,text:{message:'Oi'}});await event(oldEvent);const oldCount=sends.length;
+assert.equal((await manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:adminHeaders,body:JSON.stringify({action:'deleteConversation',id:deletedChat.id})}))).status,200);
+assert.equal(await core.one('SELECT id FROM conversations WHERE id=?',deletedChat.id),null);await event(oldEvent);assert.equal(await core.one('SELECT id FROM conversations WHERE phone=?',protectedPhone),null);assert.equal(sends.length,oldCount);
+const newEvent=received({phone:deleteLid,chatLid:deleteLid,text:{message:'Oi'}});await event(newEvent);await Promise.all(globalThis.__zapiTasks.splice(0));const newChat=await core.one('SELECT * FROM conversations WHERE phone=?',protectedPhone);assert.ok(newChat&&newChat.id!==deletedChat.id);assert.equal(newChat.status,'bot');assert.equal(sends.length,oldCount+1);await event(newEvent);await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,oldCount+1);
+// Reconnect turns automation on without a new manual click; repeated connected
+// status checks do not override a later deliberate pause. No old chats replay.
+await core.setting('ceci:manualPause',true);await core.setting('config',{...await core.config(),enabled:false});const beforeReconnect=sends.length;
+const pausedPhone='5517988880010';await event(received({phone:pausedPhone}));const pausedChat=await core.one('SELECT * FROM conversations WHERE phone=?',pausedPhone);assert.equal(pausedChat.status,'human');
+assert.match((await core.one("SELECT body FROM messages WHERE conversation_id=? AND role='note'",pausedChat.id)).body,/pausada/);
+await event({type:'DisconnectedCallback',instanceId:instance,disconnected:true});chatRows=[{phone:pausedPhone,lastMessageTime:String(Math.floor(Number(pausedChat.last_inbound)/1000))}];await event({type:'ConnectedCallback',instanceId:instance,connected:true});assert.equal(await core.getSetting('ceci:manualPause'),false);assert.equal((await core.config()).enabled,true);assert.equal(sends.length,beforeReconnect);
+await event(received({phone:pausedPhone}));await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,beforeReconnect+1);assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',pausedChat.id)).status,'bot');
+await core.setting('ceci:manualPause',true);await zapi.status();assert.equal(await core.getSetting('ceci:manualPause'),true);await core.setting('ceci:manualPause',false);
+console.log('PASS reported regressions: deleted protected contact/LID starts new Ceci chat, replay blocked, confirmed reconnect activates without sending backlog, paused unassigned chat resumes on next new message, later pause preserved');
 // 429 credit_balance_exhausted must not send the misleading warning at all.
 modelFailure=true;const credit=received({phone:freshPhone,text:{message:'Preciso de ajuda'}});countBefore=sends.length;modelBefore=modelCalls;await event(credit);await Promise.all(globalThis.__zapiTasks.splice(0));
 assert.equal(modelCalls,modelBefore+1);assert.equal(sends.length,countBefore);assert.equal((await health.productionIncident()).reason,'CECI_MODEL_CREDITS');assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',freshC.id)).status,'human');assert.equal((await core.getSetting('ceci:retry:'+freshC.id)).reason,'CECI_MODEL_CREDITS');

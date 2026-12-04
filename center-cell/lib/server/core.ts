@@ -1,3 +1,4 @@
+import {openingGreeting} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
 import {initialProductQueries} from './ceci-search';
@@ -79,7 +80,10 @@ export async function routeToAttendant(id:string,teamValue:unknown){
 async function cryptKey(){if(!runtime.CONFIG_ENCRYPTION_KEY)throw new Error('Proteção de credenciais indisponível.');return crypto.subtle.importKey('raw',Uint8Array.from(atob(runtime.CONFIG_ENCRYPTION_KEY),c=>c.charCodeAt(0)),{name:'AES-GCM'},false,['encrypt','decrypt']);}
 export async function saveSecret(key:string,value:string){const iv=crypto.getRandomValues(new Uint8Array(12));const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},await cryptKey(),new TextEncoder().encode(value));await setting('secret:'+key,{iv:btoa(String.fromCharCode(...iv)),data:btoa(String.fromCharCode(...new Uint8Array(data)))});}
 export async function secret(key:string){const row=await getSetting('secret:'+key);if(!row)return runtime[key]||'';const result=await crypto.subtle.decrypt({name:'AES-GCM',iv:Uint8Array.from(atob(row.iv),c=>c.charCodeAt(0))},await cryptKey(),Uint8Array.from(atob(row.data),c=>c.charCodeAt(0)));return new TextDecoder().decode(result);}
-export async function erp(){const client=new MercadoPhone(await secret('MERCADOPHONE_API_KEY'));await client.connect();return client;}
+export async function erp(options?:{signal?:AbortSignal;timeoutMs?:number}){
+ const request:typeof fetch=options?(input,init)=>fetch(input,{...init,signal:AbortSignal.any([...(init?.signal?[init.signal]:[]),...(options.signal?[options.signal]:[]),AbortSignal.timeout(options.timeoutMs||30000)])}):fetch;
+ const client=new MercadoPhone(await secret('MERCADOPHONE_API_KEY'),request);await client.connect();return client;
+}
 export {normalize} from '../erp/catalog-sync';
 export async function searchProducts(query:string,profile:CustomerProfile,category='',offset=0){
   const plan=productSearchPlan(query);
@@ -141,8 +145,8 @@ export async function deleteQuote(id:string){
   if(!result.meta.changes)throw new Error('QUOTE_NOT_FOUND');
 }
 export async function addMessage(id:string,role:string,body:string,status='saved',messageId=crypto.randomUUID(),card?:ChatCardData,author?:{id:string;name:string},providerMessageId?:string,media?:ChatMedia){await db().batch([db().prepare('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created,author_id,author_name,media_data) VALUES (?,?,?,?,?,?,?,?,?,?)').bind(messageId,id,role,body,status,card?JSON.stringify(card):'',Date.now(),author?.id||'',author?.name||'',media?JSON.stringify(media):''),db().prepare('UPDATE conversations SET updated=? WHERE id=?').bind(Date.now(),id)]);if(providerMessageId){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}return messageId;}
-export async function identifyMercadoPhoneCustomer(id:string){
-  const c=await one('SELECT * FROM conversations WHERE id=?',id);
+export async function identifyMercadoPhoneCustomer(id:string,options?:{row?:Record<string,any>;defer?:boolean;client?:()=>ReturnType<typeof erp>}){
+  const c=options?.row||await one('SELECT * FROM conversations WHERE id=?',id);
   if(!c)return {status:'unavailable' as const};
   if(String(c.phone||'').startsWith('lid:'))return {status:'unavailable' as const};
   const phone=normalizePhone(c.phone);
@@ -152,8 +156,9 @@ export async function identifyMercadoPhoneCustomer(id:string){
   if(c.customer_status==='not_found'&&age<24*60*60*1000)return {status:'not_found' as const};
   if(c.customer_status==='ambiguous'&&age<24*60*60*1000)return {status:'ambiguous' as const};
   if(c.customer_status==='error'&&age<5*60*1000)return {status:'error' as const};
+  if(options?.defer)return {status:'unchecked' as const};
   try{
-    const customer=await (await erp()).findCustomerByPhone(phone);
+    const customer=await (await (options?.client||erp)()).findCustomerByPhone(phone);
     if(customer){
       await run("UPDATE conversations SET customer_status='verified',customer_id=?,customer_name=?,customer_checked_at=?,profile='lojista' WHERE id=?",customer.id,customer.name,Date.now(),id);
       if(c.customer_status!=='verified')await addMessage(id,'note','Cliente identificado automaticamente no MercadoPhone.');
@@ -218,15 +223,20 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     }
   }
   await active();
-  const identity=await identifyMercadoPhoneCustomer(id);
-  await active();
-  c=(await one('SELECT * FROM conversations WHERE id=?',id))!;
-  const productionConfig=await config(),testPolicy=c.channel==='test'?await ensureTestPolicy(id):null;
-  const cfg=testPolicy?{...productionConfig,model:testPolicy.models.ceci}:productionConfig,key=await secret('OPENAI_API_KEY');
-  if(!key)throw new Error('Conecte a OpenAI em Integrações para testar a IA.');
-  const sessionStart=Number((await getSetting('ceci:session:'+id))?.firstSeq||0);
+  const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
+  const sessionStart=Number(session?.firstSeq||0);
   const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
   const messages=history.reverse() as {id:string;role:string;body:string;created:number}[];
+  const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&openingGreeting(messages);
+  let clientPromise:ReturnType<typeof erp>|undefined;
+  const client=()=>clientPromise??=erp(c!.channel==='whatsapp_web'?{signal:options?.signal,timeoutMs:8000}:undefined);
+  // A hello does not need a remote customer lookup. For a commercial turn,
+  // reuse the authenticated ERP client for identity and exact product checks.
+  const [identity,testPolicy]=await Promise.all([identifyMercadoPhoneCustomer(id,{row:c,defer:quickOpening,client}),c.channel==='test'?ensureTestPolicy(id):null]);
+  await active();
+  if(!quickOpening)c=(await one('SELECT * FROM conversations WHERE id=?',id))!;
+  const cfg=testPolicy?{...productionConfig,model:testPolicy.models.ceci}:productionConfig;
+  if(!key)throw new Error('Conecte a OpenAI em Integrações para testar a IA.');
   const profile=c.profile==='nao_identificado'&&(commercialProfileEvidence(messages)!==null||cfg.flowMode==='catalog_handoff'&&cfg.catalogPricing==='lojista')?'lojista':c.profile;
   const memory=readCeciMemory(await getSetting('ceci:memory:'+id));
   const latestCard=await one("SELECT card_data,created FROM messages WHERE conversation_id=? AND rowid>=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.type') ELSE NULL END='quote' ORDER BY rowid DESC LIMIT 1",id,sessionStart);
@@ -242,8 +252,6 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     if(presented&&valid)quotePresentedAt=Number(presented.created);else memory.currentQuoteId='';
   }
   const introduced=memory.introduced||!!await one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent') AND deleted_at=0 LIMIT 1",id);
-  let clientPromise:ReturnType<typeof erp>|undefined;
-  const client=()=>clientPromise??=(erp());
   const listCatalog=async(query:string)=>{
     const candidates=await catalogCandidates(query);
     const service=await client();
@@ -285,7 +293,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     active,
     checkpoint:async value=>{await active();await setting('ceci:progress:'+id,{target,deletedCount,signature,at:Date.now(),value});},
     respond:async(instructions,input,tools)=>{
-      const payload={model:cfg.model,store:false,max_output_tokens:1800,reasoning:{effort:'low'},instructions,input,tools,tool_choice:'required',parallel_tool_calls:false};
+      const payload={model:cfg.model,store:false,max_output_tokens:quickOpening?1000:1800,reasoning:{effort:'low'},instructions:quickOpening?instructions+'\nNeste turno o cliente apenas cumprimentou. Responda naturalmente, com saudação breve e uma pergunta útil sobre peça/modelo, seguindo o tom configurado. O cadastro será consultado antes de qualquer informação comercial.':instructions,input,tools:quickOpening?tools.filter(t=>t.name==='responder_cliente'||t.name==='encaminhar_humano'):tools,tool_choice:'required',parallel_tool_calls:false};
       const onDiagnostic=async(value:import('./ceci-model-client').ModelDiagnostic)=>{if(!testPolicy){const {blockProduction}=await import('./ceci-production-health');await blockProduction(value.reason);}await setting('ceci:modelDiagnostic:'+id,value);console.warn('ceci_openai_status',value.status,value.reason);};
       const data=testPolicy?await requestTestModel({id,role:'ceci',key,payload,signal:options?.signal,contextBefore:new TextEncoder().encode(JSON.stringify(payload)).length+contextSaved,onDiagnostic}):await requestCeciModel({key,signal:options?.signal,payload,onDiagnostic});
       await run('DELETE FROM settings WHERE key=?','ceci:modelDiagnostic:'+id);

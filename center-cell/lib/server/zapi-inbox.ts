@@ -35,11 +35,25 @@ export async function prepareZapiInbox(instance:string){
   }
  }finally{await core.run("DELETE FROM settings WHERE key=? AND json_extract(value,'$.owner')=?",lease,owner);}
 }
-export async function protectedContact(instance:string,phones:string[],conversationId?:string){
+const resetKey=(instance:string,phone:string)=>'zapi:reset:'+instance+':'+phone;
+/** Preserve the deletion boundary across recreated conversation IDs and observed LIDs. */
+export async function contactResetAt(instance:string,phones:string[]){
+ const resets=await Promise.all([...new Set(phones.filter(Boolean))].map(phone=>core.getSetting(resetKey(instance,phone))));
+ return Math.max(0,...resets.map(r=>Number(r?.at||0)));
+}
+export async function deletionBoundaries(c:Record<string,any>,at:number){
+ if(c.channel!=='whatsapp_web')return [];
+ const instance=await zapi.instanceId(),phone=String(c.phone||'');if(!instance||!phone)return [];
+ const aliases=await core.all("SELECT key FROM settings WHERE key LIKE ? AND CASE WHEN json_valid(value) THEN json_extract(value,'$.phone') END=?",'zapi:contact:'+instance+':%',phone);
+ const contacts=[phone,...aliases.map(r=>contactKey(String(r.key).slice(('zapi:contact:'+instance+':').length))).filter(Boolean)];
+ return [...new Set(contacts)].map(contact=>core.db().prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(resetKey(instance,contact),JSON.stringify({at})));
+}
+export async function protectedContact(instance:string,phones:string[],conversationId?:string,options?:{resetAt?:number;knownAt?:number}){
  const boundary=await inboxBoundary(instance);if(!boundary?.ready)return true;
+ const resetAt=options?.resetAt??await contactResetAt(instance,phones);const knownAt=Number(options?.knownAt||0);
  const released=conversationId?await core.getSetting('zapi:released:'+conversationId):null;
  if(released?.epoch===boundary.epoch)return false;
- for(const phone of new Set(phones.filter(Boolean))){const saved=await core.getSetting('zapi:protected:'+instance+':'+phone);if(saved?.epoch===boundary.epoch&&Date.now()-Number(saved.at||0)<CECI_SESSION_IDLE_MS)return true;}
+ for(const phone of new Set(phones.filter(Boolean))){const saved=await core.getSetting('zapi:protected:'+instance+':'+phone);if(saved?.epoch===boundary.epoch&&Number(saved.at||0)>Math.max(resetAt,knownAt)&&Date.now()-Number(saved.at||0)<CECI_SESSION_IDLE_MS)return true;}
  return false;
 }
 export async function releaseContact(conversationId:string){const instance=await zapi.instanceId(),boundary=await inboxBoundary(instance);if(boundary?.ready)await core.setting('zapi:released:'+conversationId,{epoch:boundary.epoch});}

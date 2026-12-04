@@ -5,7 +5,10 @@ import {prepareZapiInbox,resetInboxBoundary} from './zapi-inbox';
 export async function recordZapiConnection(state:string,instanceId:string,reason='',manual=false,options?:{preservePause?:boolean}){
  const previous=await core.getSetting('check:whatsappWeb'),at=Date.now(),connected=state==='connected';
  const same=previous?.provider==='zapi'&&previous.instanceId===instanceId;
- await core.setting('check:whatsappWeb',{provider:'zapi',instanceId,connected,state,at});
+ // The conditional write identifies the connection edge once, even when a
+ // status poll and ConnectedCallback arrive together.
+ const transition=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE json_extract(settings.value,'$.provider') IS NOT 'zapi' OR json_extract(settings.value,'$.instanceId') IS NOT ? OR json_extract(settings.value,'$.connected') IS NOT ?",'check:whatsappWeb',JSON.stringify({provider:'zapi',instanceId,connected,state,at}),instanceId,connected?1:0);
+ if(!transition.meta.changes)await core.run("UPDATE settings SET value=json_set(value,'$.state',?,'$.at',?) WHERE key='check:whatsappWeb' AND json_extract(value,'$.instanceId')=? AND json_extract(value,'$.connected')=?",state,at,instanceId,connected?1:0);
  const manualAt=Number(await core.getSetting('whatsapp:manualDisconnectAt')||0);
  if(!connected&&same&&previous.connected&&!manual&&at-manualAt>30000)await core.setting('whatsapp:disconnectAlert',{id:crypto.randomUUID(),at,provider:'zapi',reason:reason.slice(0,160)});
  if(!connected&&(!same||previous.connected))await resetInboxBoundary(instanceId);
@@ -14,17 +17,18 @@ export async function recordZapiConnection(state:string,instanceId:string,reason
   const zapi=await import('./zapi');
   if(options?.preservePause&&await core.getSetting('ceci:manualPause'))await zapi.cancelCeciOnConnect();
   try{
-   // Also repairs already-paired instances after callback configuration changes.
-   await zapi.setup();
-   await prepareZapiInbox(instanceId);
    const start=await core.getSetting('zapi:startOnConnect'),cfg=await core.config();
-   // First connection on this policy adopts the requested automatic startup;
-   // subsequent polls/reconnections preserve a later explicit manual pause.
-   if(!options?.preservePause&&(cfg.whatsappMode==='web'||(start?.pending&&start.instanceId===instanceId))&&(!start||start.instanceId!==instanceId||start.pending)){
+   // Each newly confirmed connection, including automatic reconnect, adopts
+   // the requested policy. Repeated connected polls cannot undo a later pause.
+   const newConnection=!!transition.meta.changes;
+   if(!options?.preservePause&&(cfg.whatsappMode==='web'||(start?.pending&&start.instanceId===instanceId))&&(newConnection||!start||start.instanceId!==instanceId||start.pending)){
     await core.setting('ceci:manualPause',false);
-    await core.setting('config',{...cfg,whatsappMode:'web'});
+    if(cfg.whatsappMode!=='web')await core.setting('config',{...cfg,whatsappMode:'web'});
     await zapi.cancelCeciOnConnect();
    }
+   // Prepare callbacks and protect the existing inbox before accepting automation.
+   await zapi.setup();
+   await prepareZapiInbox(instanceId);
    const {activateCeciForInbound}=await import('./ceci-inbound');
    await activateCeciForInbound(await core.config());
    await core.setting('zapi:startupError',null);

@@ -7,3 +7,12 @@ export function shouldRestartWithCeci(conversation:{status:string;assigned:strin
   if(sharedInbox)return conversation.status==='human'&&!!activity?.lastInteraction&&activity.now-Math.max(activity.lastInteraction,Number(conversation.claimed_at||0))>=CECI_SESSION_IDLE_MS;
   return conversation.status==='human'&&!conversation.assigned&&!agentHasReplied;
 }
+
+/** A greeting has no commercial assertion to verify; all other requests consult normally. */
+export function openingGreeting(messages:{role:string;body:string}[]){
+ if(!messages.length||messages.length>4||messages.some(m=>m.role!=='user'))return false;
+ return messages.every(m=>{
+  const text=m.body.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim();
+  return /^(?:(?:oi+|ola+|oie+|opa|bom dia|boa tarde|boa noite|tudo bem|tudo bom|tudo certo|como vai)(?: |$))+$/.test(text);
+ });
+}

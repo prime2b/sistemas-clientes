@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 98.
-- Commit de origem: `5e8bac6c1b2c654265859f3cffa50c078ec35a79`.
+- Sites: versão 99.
+- Commit de origem: `a467b6b5739126ac1d12b4168e61ec21dff8383d`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Atendimento rápido e ativação automática
+
+A versão 99 reduz o agrupamento de mensagens de 1,35 s para 0,4 s no caso isolado; saudações não aguardam consulta remota do cadastro, e o ERP é reutilizado nas cotações. A conversa visível atualiza a cada 2 s. Exclusão definitiva registra um corte por contato e LID; eventos antigos não recriam conversas, e novas mensagens elegíveis iniciam um atendimento limpo. Cada conexão real ou reconexão ativa automaticamente a Ceci quando pronta. Uma pausa posterior permanece em vigor durante a mesma conexão, e a rotação de Client-Token não a remove. Conversas já atribuídas, histórico, circuitos de falha e verificações atuais de preço/estoque permanecem protegidos. Testes de rotas reais e compiladas confirmaram os casos simulados; tempo real depende dos provedores.
 
 ## Áudio, reprodução e transcrição da Ceci
 

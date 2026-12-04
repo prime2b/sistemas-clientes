@@ -3,7 +3,7 @@ import * as core from '../../../../lib/server/core';
 import * as zapi from '../../../../lib/server/zapi';
 import {recordZapiConnection} from '../../../../lib/server/whatsapp-connection';
 import {activateCeciForInbound,processCeci} from '../../../../lib/server/ceci-inbound';
-import {inboxBoundary,messageMoment,protectedContact,continuationWithoutContext,prepareZapiInbox} from '../../../../lib/server/zapi-inbox';
+import {inboxBoundary,messageMoment,protectedContact,continuationWithoutContext,prepareZapiInbox,contactResetAt} from '../../../../lib/server/zapi-inbox';
 import {productionIncident} from '../../../../lib/server/ceci-production-health';
 import {inboundMedia,rememberIncomingMedia,archiveIncomingMedia} from '../../../../lib/server/chat-media';
 import {mediaBody,parseMedia} from '../../../../lib/chat-media';
@@ -36,21 +36,29 @@ export async function POST(request:Request){
   try{
   if(lid&&!rawPhone.endsWith('@lid'))await core.setting(mapKey,{phone:rawPhone});
   if(own&&await core.getSetting('zapi:message:'+instance+':'+rawId))return ok();
+  const moment=messageMoment(p.momment),resetAt=await contactResetAt(instance,[phone,alias]);
+  // An explicitly deleted conversation must not be resurrected by a delayed or repeated event.
+  if(resetAt&&(!moment||moment<resetAt))return ok();
   const attachment=inboundMedia(p);
   const existing=await core.one('SELECT conversation_id,media_data,deleted_at FROM messages WHERE id=?',id);
   // Never use replayed events to initiate or retry a customer response.
   if(existing){if(attachment&&!existing.deleted_at){const current=parseMedia(existing.media_data);if(!current||current.state!=='ready'&&attachment.source){const media=await rememberIncomingMedia(id,attachment);await core.run('UPDATE messages SET media_data=? WHERE id=? AND deleted_at=0',JSON.stringify(media),id);if(attachment.source)waitUntil(archiveIncomingMedia(id));}}return ok();}
-  const boundary=await inboxBoundary(instance),moment=messageMoment(p.momment),fresh=!!boundary?.ready&&moment>=Number(boundary.epoch)&&moment>=now-5*60_000&&moment<=now+60_000;
+  const boundary=await inboxBoundary(instance),fresh=!!boundary?.ready&&moment>=Number(boundary.epoch)&&moment>=now-5*60_000&&moment<=now+60_000;
   if(!own)await core.setting('check:whatsappWebReceived',{provider:'zapi',instanceId:instance,at:Date.now()});
-  const cfg=await core.config(),incident=await productionIncident();
+  const [cfg,incident,manualPause]=await Promise.all([core.config(),productionIncident(),core.getSetting('ceci:manualPause')]);
   const canRun=fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
   let c=await core.one("SELECT * FROM conversations WHERE (phone=? OR phone=?) AND channel='whatsapp_web' ORDER BY updated DESC LIMIT 1",phone,alias||phone);
   if(c&&c.phone!==phone){await core.run('UPDATE conversations SET phone=? WHERE id=?',phone,c.id);c.phone=phone;}
   const text=typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
   const media=attachment?await rememberIncomingMedia(id,attachment):undefined;
   const archive=()=>{if(attachment?.source)waitUntil(archiveIncomingMedia(id));};
-  const protectedChat=await protectedContact(instance,[phone,alias],c?.id)||(!c&&continuationWithoutContext(text));
   const lastInteraction=c?await core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('user','assistant','agent')",c.id):null;
+  const unassigned=!!c&&!c.assigned&&!c.assigned_user_id&&!c.claimed_at;
+  const untouched=!!c&&unassigned&&c.status==='human'&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent','note') AND id NOT LIKE 'zapi-pause-%' LIMIT 1",c.id);
+  // A snapshot may include the last message already held by Ceci or an
+  // untouched conversation received during a pause. That is not new human activity.
+  const knownAt=unassigned&&(c?.status==='bot'||untouched)?Number(lastInteraction?.at||0):0;
+  const protectedChat=await protectedContact(instance,[phone,alias],c?.id,{resetAt,knownAt})||(!c&&continuationWithoutContext(text));
   // A historical event arriving after a newer live message is context only; it
   // must not supersede the active answer or reopen a completed conversation.
   const late=!!c&&!!moment&&moment<Number(lastInteraction?.at||0)-60000;
@@ -66,7 +74,6 @@ export async function POST(request:Request){
    await core.addMessage(cid,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',id,undefined,{id:'',name:'Equipe · WhatsApp'},undefined,media);archive();return ok();
   }
   const replied=c!.status==='human'&&!c!.assigned?!!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 LIMIT 1",cid):false;
-  const untouched=eligible&&c!.status==='human'&&!c!.assigned&&!c!.assigned_user_id&&!c!.claimed_at&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent','note') LIMIT 1",cid);
   const restart=eligible&&(untouched||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));
   await core.run('UPDATE conversations SET last_inbound=?,archived_at=0 WHERE id=?',Date.now(),cid);
   const restarted=restart?!!(await core.run("UPDATE conversations SET status='bot',assigned='',assigned_user_id='',claimed_at=0 WHERE id=? AND status=? AND assigned=? AND assigned_user_id=? AND claimed_at=?",cid,c!.status,c!.assigned,c!.assigned_user_id,Number(c!.claimed_at||0))).meta.changes:false;
@@ -77,6 +84,7 @@ export async function POST(request:Request){
   if(!eligible){
    const reason=incident?'Encaminhamento para a equipe: '+incident.message:protectedChat||!fresh?'Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.':(media||!text)?'Mídia recebida; necessário atendimento humano.':'';
    if(reason)await core.addMessage(cid,'note',reason,'saved','zapi-human-'+cid+'-'+(incident?'incident-'+incident.at:(media||!text)?'media':String(boundary?.epoch||0)));
+   else if(manualPause)await core.addMessage(cid,'note','A Ceci está pausada. Ative-a para responder às próximas mensagens ou assuma o atendimento.','saved','zapi-pause-'+cid);
    // A reconnect still in preparation is repaired independently, without
    // making an inbound callback wait for provider requests.
    if(!boundary?.ready&&(await zapi.connection())?.connected)waitUntil(prepareZapiInbox(instance).catch(()=>{}));

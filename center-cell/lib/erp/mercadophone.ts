@@ -113,8 +113,8 @@ export class MercadoPhone {
     if (digits.length < 10 || digits.length > 15) throw new ErpError('INVALID_CUSTOMER_PHONE');
     const candidates = [...new Set([digits, nationalPhone(digits)])];
     const matches = new Map<number, CustomerMatch>();
-    for (const candidate of candidates) {
-      const page = await this.customers({ telefone: candidate, limit: 20 });
+    const pages=await Promise.all(candidates.map(telefone=>this.customers({telefone,limit:20})));
+    for (const page of pages) {
       for (const item of page.items) {
         if (!samePhone(item.telefone, digits) || !positive(item.id)) continue;
         const name = typeof item.nome === 'string' ? item.nome.trim().slice(0,100) : '';

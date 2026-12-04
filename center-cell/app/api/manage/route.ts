@@ -175,11 +175,12 @@ export async function POST(request:Request){
         return json({ok:true});
       }
       case 'deleteConversation':{
-        const existing=await core.one('SELECT id FROM conversations WHERE id=?',a.id);
+        const existing=await core.one('SELECT * FROM conversations WHERE id=?',a.id);
         if(!existing)return json({error:'Conversa não encontrada.'},404);
         const mediaIds=(await core.all("SELECT id FROM messages WHERE conversation_id=? AND media_data!=''",a.id)).map(m=>String(m.id));
-        const database=core.db();
+        const database=core.db(),{deletionBoundaries}=await import('../../../lib/server/zapi-inbox');
         await database.batch([
+          ...await deletionBoundaries(existing,Date.now()),
           database.prepare('DELETE FROM messages WHERE conversation_id=?').bind(a.id),
           database.prepare('DELETE FROM quotes WHERE conversation_id=?').bind(a.id),
           database.prepare('DELETE FROM conversations WHERE id=?').bind(a.id),

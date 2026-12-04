@@ -4,10 +4,10 @@ export async function drainCeci<T>(p:{
   pending:()=>Promise<number>;answered:()=>Promise<number>;
   generate:(target:number,signal:AbortSignal)=>Promise<T|undefined>;publish:(reply:T)=>Promise<void>;
   fail:(error:unknown,target:number)=>Promise<void>;
-},budgetMs=26000){
+},budgetMs=26000,timing={initial:700,quiet:650,maxSettle:1800}){
   const deadline=p.now()+budgetMs;
   let answered=false;
-  await p.wait(700);
+  await p.wait(timing.initial);
   while(p.now()<deadline-1000){
     const owner=await p.claim();
     if(!owner){await p.wait(Math.min(450,Math.max(1,deadline-p.now()-500)));continue;}
@@ -16,9 +16,9 @@ export async function drainCeci<T>(p:{
       target=await p.pending();
       if(!target||target<=await p.answered())return answered;
       // A short quiet window combines WhatsApp fragments, capped to avoid endless debounce.
-      const settleBy=Math.min(deadline-1200,p.now()+1800);
+      const settleBy=Math.min(deadline-1200,p.now()+timing.maxSettle);
       while(p.now()<settleBy){
-        await p.wait(Math.min(650,settleBy-p.now()));
+        await p.wait(Math.min(timing.quiet,settleBy-p.now()));
         const newer=await p.pending();
         if(newer===target)break;
         target=newer;
