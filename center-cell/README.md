@@ -4,11 +4,17 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 94.
-- Commit de origem: `7e1e89bb226ba37c6c81ba9c9e44872f56f5f9d5`.
+- Sites: versão 95.
+- Commit de origem: `e909810e101e7afe9276e21bb8d6830b51f7dcf0`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Proteção da central em produção
+
+A versão 95 corrige o incidente de 04/12/2026. Dez recusas de produção com HTTP 429 e código credit_balance_exhausted foram confirmadas nos registros. A central deixa de enviar o aviso repetido de demora, encaminha falhas à fila humana com nota interna e bloqueia novas tentativas enquanto houver falha definitiva de IA. Integrações → OpenAI → Verificar recuperação executa uma resposta curta com o modelo de produção após a solução da causa. A aprovação do playground continua separada da situação operacional.
+
+A conexão protege chats recentes em páginas, preserva atendimentos em andamento, recebe respostas humanas do aparelho, ignora ecos da API e evita iniciar a IA a partir de mensagens antigas ou sem contexto. A equipe pode devolver explicitamente a conversa. Mensagens pendentes de uma execução interrompida são encaminhadas sem replay. Os testes de reconexão, recusas 429 e recuperação passaram inclusive nas rotas compiladas com D1 isolado e provedores simulados. A operação real ainda depende da recomposição de saldo e nova validação controlada. Veja [o guia atualizado](docs/whatsapp-zapi.md).
 
 ## Validação da Ceci em Integrações
 

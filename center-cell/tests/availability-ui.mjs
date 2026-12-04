@@ -21,3 +21,6 @@ assert.equal(integrationView({...evidence,activation:{...evidence.activation,con
 console.log('PASS reported status: completed economic validation clears the Ceci badge and three actual connections count 3/3 even while production preparation is separate');
 assert.equal(ceciAvailability({...evidence,config:{enabled:true},ceciPaused:false,activation:{...evidence.activation,automation:{ready:true,blockers:[]}}}).label,'Ativa','live runtime readiness is independent of historic validation/first-receiving badges');
 assert.equal(ceciAvailability({...evidence,config:{enabled:true},ceciPaused:true,activation:{...evidence.activation,automation:{ready:true,blockers:[]}}}).label,'Validada','manual pause never shows active');
+
+const blocked={...live,activation:{...live.activation,automation:{ready:false,blockers:['Saldo de créditos esgotado'],incident:{reason:'CECI_MODEL_CREDITS',message:'Saldo de créditos esgotado',at:1}}}};assert.equal(ceciAvailability(blocked).label,'Sem créditos');assert.equal(integrationView(blocked).active,false);assert.equal(integrationView(blocked).statuses.openai.tone,'danger');assert.equal(integrationView(blocked).pending[0].label,'Verificar recuperação da IA');assert.equal(integrationView(blocked).agentValidated,true);
+console.log('PASS live blocked state is distinct from previously completed playground validation');

@@ -1,5 +1,5 @@
 export type PairingAction='connect'|'logout'|'webhooks'|'activate';
-export type PairingStatus={state:string;qr?:string;phone?:string;error?:string;warning?:string;expiresAt?:number;expiresInMs?:number;webhookReady?:boolean;ceci?:{active:boolean;paused:boolean;blockers:string[]}};
+export type PairingStatus={state:string;qr?:string;phone?:string;error?:string;warning?:string;expiresAt?:number;expiresInMs?:number;webhookReady?:boolean;ceci?:{active:boolean;paused:boolean;blockers:string[];incident?:{reason:string;at:number;message:string}|null}};
 
 /** Discard obsolete polls and bound the entire request, including JSON parsing. */
 export class WhatsAppPairingRequests{

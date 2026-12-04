@@ -3,6 +3,8 @@ import {drainCeci} from './ceci-queue';
 import {integrationStatus} from './integrations';
 import * as zapi from './zapi';
 import {ceciAutomationReadiness} from './ceci-activation';
+import {productionIncident,blockProduction} from './ceci-production-health';
+import {ceciDiagnostic} from '../ceci-diagnostics';
 
 const backgroundBudgetMs=26_000;
 const foregroundBudgetMs=60_000;
@@ -12,7 +14,8 @@ const foregroundBudgetMs=60_000;
 // An explicit pause in the chatbot panel always wins.
 export async function activateCeciForInbound(cfg:Record<string,any>){
   if(await core.getSetting('ceci:manualPause'))return false;
-  if(cfg.whatsappMode==='web'&&(!await zapi.credentialsReady()||!(await zapi.connection())?.connected))return false;
+  if(await productionIncident())return false;
+  if(cfg.whatsappMode==='web'&&!(await ceciAutomationReadiness(cfg)).ready)return false;
   if(cfg.enabled)return true;
   const [openai,instance,connection]=await Promise.all([
     core.secret('OPENAI_API_KEY'),zapi.credentialsReady(),zapi.connection()
@@ -50,36 +53,33 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
     answered:async()=>Number((await core.getSetting('ceci:answered:'+conversationId))?.seq||0),
     generate:async(target,signal)=>{
       const cfg=await core.config();
-      if(!simulation&&!cfg.enabled)throw new Error('CECI_STOPPED');
+      if(!simulation){const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!cfg.enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'processing',at:Date.now()});
       return core.chatReply(conversationId,{target,signal});
     },
     publish:async reply=>{
-      if(!simulation&&!(await core.config()).enabled)throw new Error('CECI_STOPPED');
+      if(!simulation){const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       await core.publishCeciReply(conversationId,reply);
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'answered',at:Date.now()});
     },
     fail:async(error,target)=>{
       const reason=error instanceof Error?error.message==='CECI_TIMEOUT'?'timeout':error.message:'unknown';
       console.warn('ceci_reply_failed',reason);
+      if(!simulation&&!await productionIncident())await blockProduction(reason);
       const c=await core.one('SELECT * FROM conversations WHERE id=?',conversationId);
       if(c?.status!=='bot')return;
       const cfg=await core.config();
-      if(!simulation&&!cfg.enabled)return;
+      if(!simulation&&(!cfg.enabled||await core.getSetting('ceci:manualPause')))return;
       const previous=await core.getSetting('ceci:retry:'+conversationId);
       const attempts=previous?.target===target?Number(previous.attempts||0)+1:1;
       await core.setting('ceci:retry:'+conversationId,{target,reason,attempts,at:Date.now()});
-      // A processing failure is not a commercial handoff. Preserve bot ownership and progress.
+      // Production failures become a human queue entry. Never send technical
+      // fallback text to the customer, or mark a failed reply as answered.
       if(!simulation){
         const progress=await core.getSetting('ceci:progress:'+conversationId);
         if(progress?.target===target&&progress?.value?.memory)await core.setting('ceci:memory:'+conversationId,progress.value.memory);
-        const body='A consulta está levando mais tempo que o normal. Mantive os itens do seu atendimento; você pode me pedir para continuar daqui ou chamar uma atendente.';
-        const warningId='ceci-retry-'+conversationId+'-'+target;
-        if(!await core.one('SELECT id FROM messages WHERE id=?',warningId)){
-          await core.sendWhatsapp(c,body);
-          await core.addMessage(conversationId,'assistant',body,'accepted',warningId);
-        }
-        await core.setting('ceci:answered:'+conversationId,{seq:target});
+        const moved=await core.run("UPDATE conversations SET status='human',updated=? WHERE id=? AND status='bot'",Date.now(),conversationId);
+        if(moved.meta.changes)await core.addMessage(conversationId,'note','Encaminhamento para a equipe: '+ceciDiagnostic(reason),'saved','ceci-failure-'+conversationId+'-'+target);
       }
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'retryable',reason,at:Date.now()});
     }

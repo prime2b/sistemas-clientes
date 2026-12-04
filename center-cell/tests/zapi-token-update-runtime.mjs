@@ -34,6 +34,8 @@ globalThis.fetch=async(input,init={})=>{
   if(mode==='malformed')return Response.json({connected:'true'});
   return Response.json({connected:providerConnected,error:providerConnected?'You are already connected.':'You are not connected.'});
  }
+ if(path==='/update-notify-sent-by-me'){assert.deepEqual(JSON.parse(init.body),{notifySentByMe:true});return Response.json({value:true});}
+ if(path==='/chats')return Response.json([]);
  assert.ok(path.startsWith('/update-webhook-'),'rotation must not request QR, disconnect or send messages');
  assert.equal(init.headers['Client-Token'],await core.secret('ZAPI_CLIENT_TOKEN'),'recovery uses the newly encrypted credential');
  const url=new URL(JSON.parse(init.body).value);assert.equal(url.searchParams.get('key'),'fixture-callback-secret');return Response.json(webhookFailure?{}:{value:true});

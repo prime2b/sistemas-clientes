@@ -3,6 +3,7 @@ import * as zapi from './zapi';
 import {reconcilePlaygroundValidation} from './playground-validation';
 import {TEST_MODEL} from '../playground-economy';
 import {ceciAutomationReadiness} from './ceci-activation';
+import {productionIncident,verifyProductionModel,reconcileFailedProductionConversations} from './ceci-production-health';
 import {probeConnection, summarizeReadiness, type Service} from './integration-probes';
 
 export async function signature(service: Service | 'internal', cfg: Record<string,any>) {
@@ -17,12 +18,15 @@ export async function signature(service: Service | 'internal', cfg: Record<strin
 export async function testConnection(service: Service) {
   const cfg = await core.config();
   const fingerprint = await signature(service,cfg);
-  const result = await probeConnection(service,await core.secret(service==='openai'?'OPENAI_API_KEY':'WHATSAPP_TOKEN'),service==='openai'?cfg.model:cfg.phoneId,cfg.graphVersion);
+  const recovery=service==='openai'&&!!await productionIncident();
+  const result = recovery?await verifyProductionModel(cfg):await probeConnection(service,await core.secret(service==='openai'?'OPENAI_API_KEY':'WHATSAPP_TOKEN'),service==='openai'?cfg.model:cfg.phoneId,cfg.graphVersion);
   await core.setting('check:'+service,{...result,fingerprint});
+  if(recovery&&result.ok){const {activateCeciForInbound}=await import('./ceci-inbound');await activateCeciForInbound(await core.config());}
   return result;
 }
 
 export async function integrationStatus(cfg: Record<string,any>) {
+  try{await reconcileFailedProductionConversations();}catch{console.warn('ceci_incident_reconcile_pending');}
   try{await reconcilePlaygroundValidation(cfg);}catch{console.warn('playground_validation_reconcile_pending');}
   const checks: Record<string,any> = {};
   for (const service of ['openai','whatsapp','internal'] as const) {

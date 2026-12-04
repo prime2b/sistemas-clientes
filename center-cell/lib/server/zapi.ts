@@ -6,7 +6,7 @@ export async function instanceId(){return String(await core.secret('ZAPI_INSTANC
 export async function credentialsReady(){return !!(await instanceId()&&await core.secret('ZAPI_INSTANCE_TOKEN')&&await core.secret('ZAPI_CLIENT_TOKEN'));}
 export async function connection(){const saved=await core.getSetting('check:whatsappWeb');return saved?.provider==='zapi'&&saved.instanceId===await instanceId()?saved:null;}
 export async function received(){const saved=await core.getSetting('check:whatsappWebReceived');return saved?.provider==='zapi'&&saved.instanceId===await instanceId()?saved:null;}
-async function fingerprint(){const values=await Promise.all(['ZAPI_INSTANCE_ID','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN','ZAPI_WEBHOOK_SECRET'].map(core.secret));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['received-delivery-v2',...values,core.runtime.ZAPI_WEBHOOK_URL]))))].map(b=>b.toString(16).padStart(2,'0')).join('');}
+async function fingerprint(){const values=await Promise.all(['ZAPI_INSTANCE_ID','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN','ZAPI_WEBHOOK_SECRET'].map(core.secret));return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['received-delivery-human-v3',...values,core.runtime.ZAPI_WEBHOOK_URL]))))].map(b=>b.toString(16).padStart(2,'0')).join('');}
 export async function webhookConfigured(){const saved=await core.getSetting('zapi:webhooks');return !!saved?.ok&&saved.fingerprint===await fingerprint();}
 export async function call(path:string,method:'GET'|'PUT'|'POST'='GET',body?:Record<string,unknown>){
  const [id,token,clientToken]=await Promise.all([instanceId(),core.secret('ZAPI_INSTANCE_TOKEN'),core.secret('ZAPI_CLIENT_TOKEN')]);
@@ -72,6 +72,7 @@ export async function setup(force=false){
  // Z-API prioritizes received-delivery over received when notifySentByMe is
  // enabled. Set both destinations; the receiver continues to filter own echoes.
  await Promise.all(['received','received-delivery','connected','disconnected','message-status'].map(async route=>{const result=await call('/update-webhook-'+route,'PUT',{value});if(result?.value!==true)throw new Error('A Z-API não confirmou o recebimento de eventos. Tente configurar novamente.');}));
+ const notify=await call('/update-notify-sent-by-me','PUT',{notifySentByMe:true});if(notify?.value!==true)throw new Error('A Z-API não confirmou o recebimento das mensagens enviadas pela equipe.');
  await core.setting('zapi:webhooks',{ok:true,at:Date.now(),fingerprint:await fingerprint()});
 }
 export async function status(){const result=await call('/status');if(typeof result?.connected!=='boolean')throw new Error('A Z-API retornou um status de conexão inválido. Tente novamente.');const state=result.connected?'connected':'offline';await recordZapiConnection(state,await instanceId());return {state,provider:'zapi',...(typeof result.phone==='string'?{phone:result.phone}:{}),smartphoneConnected:result.smartphoneConnected===true};}

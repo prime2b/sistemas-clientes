@@ -37,12 +37,13 @@ globalThis.fetch=async (input,init)=>{
   if(url.pathname.endsWith('/stores'))return Response.json({stores:[{system_unit_id:4046,name:'Fixture Store'}]});
   if(url.pathname.endsWith('/inventory')){const id=Number(url.searchParams.get('codigoProduto'));liveReads.push(id);return Response.json({items:[raw(id)],total:1,page:1,limit:100});}
  }
- if(url.hostname==='api.z-api.io'&&url.pathname.includes('/update-webhook-'))return Response.json({value:true});
+ if(url.hostname==='api.z-api.io'&&(/\/update-webhook-|\/update-notify-sent-by-me/.test(url.pathname)))return Response.json({value:true});
  if(url.hostname==='api.z-api.io'&&url.pathname.endsWith('/send-text')){sent.push(JSON.parse(init.body));return Response.json({id:crypto.randomUUID()});}
  throw new Error('Unexpected request: '+url.origin+url.pathname);
 };
 const core=await import('../lib/server/core.ts');
 await core.setting('config',{...core.defaults,flowMode:'quote',sharedInbox:false,enabled:true,greeting:'FIXED_GREETING_MUST_NOT_BE_SENT',instructions:'TOM CONFIGURADO DE TESTE'});
+await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});
 const id=crypto.randomUUID();
 await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status,customer_name) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified',?)",id,'Fixture','5511999999999',Date.now(),'Cliente');
 for(const n of [101,102])await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',n,raw(n).nome,raw(n).nome.toLowerCase(),'Peças',JSON.stringify(raw(n)),Date.now());
@@ -179,7 +180,7 @@ const {signature}=await import('../lib/server/integrations.ts');
 const zapi=await import('../lib/server/zapi.ts');await zapi.setup();
 const cfg=await core.config();cfg.enabled=false;
 await core.setting('config',cfg);
-await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});
+await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});await core.setting('zapi:inboxBoundary',{instance:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',epoch:Date.now(),ready:true});
 await core.setting('ceci:manualPause',true);
 assert.equal(await inbound.activateCeciForInbound(cfg),false);
 await core.setting('ceci:manualPause',false);

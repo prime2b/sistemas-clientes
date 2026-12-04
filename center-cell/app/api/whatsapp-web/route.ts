@@ -7,7 +7,7 @@ import {waitUntil} from 'cloudflare:workers';
 export const dynamic='force-dynamic';
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 async function owner(request:Request){const user=await currentUser(request);return !!user&&isOwner(user)&&!user.mustChangePassword;}
-async function agentStatus(){const cfg=await core.config(),paused=!!await core.getSetting('ceci:manualPause'),readiness=await ceciAutomationReadiness(cfg),startup=await core.getSetting('zapi:startupError');return {active:cfg.enabled&&!paused&&readiness.ready,paused,blockers:startup?[startup.message,...readiness.blockers]:readiness.blockers};}
+async function agentStatus(){const cfg=await core.config(),paused=!!await core.getSetting('ceci:manualPause'),readiness=await ceciAutomationReadiness(cfg),startup=await core.getSetting('zapi:startupError');return {active:cfg.enabled&&!paused&&readiness.ready,paused,incident:readiness.incident,blockers:startup?[startup.message,...readiness.blockers]:readiness.blockers};}
 export async function GET(request:Request){
  if(!await owner(request))return json({error:'Acesso restrito.'},403);
  const configured=await zapi.credentialsReady();
@@ -20,6 +20,7 @@ export async function POST(request:Request){
  const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)return json({error:'Origem inválida.'},403);
  if(Number(request.headers.get('content-length')||0)>8000)return json({error:'Solicitação muito grande.'},413);
  try{const {action}=await request.json() as {action?:string};
+  if(action==='activate'&&(await agentStatus()).incident)return json({state:(await zapi.connection())?.state||'offline',provider:'zapi',ceci:await agentStatus(),warning:'Resolva o bloqueio em Integrações → OpenAI e verifique a recuperação.'});
   if(action==='connect'||action==='activate'){
    const result=await zapi.connect(waitUntil),ceci=await agentStatus(),webhookReady=await zapi.webhookConfigured();
    return json({...result,ceci,webhookReady,...('expiresAt' in result&&typeof result.expiresAt==='number'?{expiresInMs:Math.max(0,result.expiresAt-Date.now())}:{}),...(!webhookReady&&result.state==='qr'?{warning:'QR Code pronto. O recebimento está sendo preparado em segundo plano.'}:{})});

@@ -17,10 +17,10 @@ globalThis.__zapiTasks=[];globalThis.__zapiFixture={DB,ZAPI_INSTANCE_ID:instance
 
 const core=await import('../lib/server/core.ts'),zapi=await import('../lib/server/zapi.ts'),integrations=await import('../lib/server/integrations.ts'),validation=await import('../lib/server/playground-validation.ts');
 const {ceciAvailability}=await import('../lib/ceci-availability.ts'),{integrationView}=await import('../lib/integrations-view.ts');
-let requests=0;globalThis.fetch=async(input)=>{requests++;const u=new URL(String(input));assert.equal(u.hostname,'api.z-api.io');assert.match(u.pathname,/update-webhook-/);return Response.json({value:true});};
+let requests=0;globalThis.fetch=async(input)=>{requests++;const u=new URL(String(input));assert.equal(u.hostname,'api.z-api.io');assert.match(u.pathname,/update-webhook-|update-notify-sent-by-me/);return Response.json({value:true});};
 const cfg={...await core.config(),enabled:false,whatsappMode:'web'};await core.setting('config',cfg);await core.setting('ceci:manualPause',true);
 await core.setting('erpCheck',{at:Date.now()});await core.setting('sync',{complete:true});await core.run("INSERT INTO products(id,name,search,category,data,synced) VALUES(1,'TELA FIXTURE','tela fixture','Peças','{}',?)",Date.now());
-await zapi.setup();await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:instance,connected:true,at:Date.now()});
+await zapi.setup();await core.setting('zapi:inboxBoundary',{instance,epoch:Date.now(),ready:true});await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:instance,connected:true,at:Date.now()});
 const baseline=requests;
 async function session(model,mode,{answered=true,role='ceci',snapshotFingerprint,at=Date.now()}={}){
  const id=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated) VALUES(?,'Status fixture','','test','lojista','human',?)",id,at);

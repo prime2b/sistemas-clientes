@@ -86,12 +86,13 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
    const status=z.enum(['bot','human','closed']).parse(raw.status),p=profile.parse(raw.profile),notes=z.string().max(4000).parse(raw.notes);
    const realWhatsApp=['whatsapp_web','whatsapp'].includes(c.channel);
    const inbound=status==='bot'&&realWhatsApp?await core.latestCeciInbound(conversationId):null;
-   const pending=!!inbound&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND rowid>? AND role IN ('agent','assistant') AND deleted_at=0 LIMIT 1",conversationId,inbound.seq);
+   const pending=!!inbound&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND rowid>? AND role IN ('agent','assistant') AND deleted_at=0 AND id NOT LIKE 'ceci-retry-%' LIMIT 1",conversationId,inbound.seq);
    const {activateCeciForInbound,processCeci}=await import('./ceci-inbound');
    if(status==='bot'&&realWhatsApp&&!await activateCeciForInbound(await core.config()))return json({error:'A Ceci está pausada ou há uma conexão pendente. Ative a Ceci em Integrações antes de devolver o atendimento.'},409);
    await core.run("UPDATE conversations SET status=?,profile=?,notes=?,assigned=CASE WHEN ?='bot' THEN '' ELSE assigned END,assigned_user_id=CASE WHEN ?='bot' THEN '' ELSE assigned_user_id END,claimed_at=CASE WHEN ?='bot' THEN 0 ELSE claimed_at END,updated=? WHERE id=?",status,p,notes,status,status,status,now,conversationId);
+   if(status==='bot'&&c.channel==='whatsapp_web'){const {releaseContact}=await import('./zapi-inbox');await releaseContact(conversationId);}
    if(status!==c.status)await core.addMessage(conversationId,'note',user.displayName+(status==='closed'?' finalizou o atendimento.':status==='bot'?' devolveu explicitamente o atendimento à Ceci.':' reabriu o atendimento.'));
-   if(pending){const {waitUntil}=await import('cloudflare:workers');waitUntil(processCeci(conversationId));}
+   if(pending){const retry=await core.getSetting('ceci:retry:'+conversationId),answered=await core.getSetting('ceci:answered:'+conversationId);if(retry?.target===Number(inbound!.seq)&&Number(answered?.seq)===Number(inbound!.seq))await core.setting('ceci:answered:'+conversationId,{seq:Number(inbound!.seq)-1});const {waitUntil}=await import('cloudflare:workers');waitUntil(processCeci(conversationId));}
    return json({ok:true,ceciScheduled:pending});
   }
   if(raw.action==='archiveConversation'){await core.run('UPDATE conversations SET archived_at=? WHERE id=?',z.boolean().parse(raw.archive)?now:0,conversationId);return json({ok:true});}

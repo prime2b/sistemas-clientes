@@ -271,7 +271,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     checkpoint:async value=>{await active();await setting('ceci:progress:'+id,{target,deletedCount,signature,at:Date.now(),value});},
     respond:async(instructions,input,tools)=>{
       const payload={model:cfg.model,store:false,max_output_tokens:1800,reasoning:{effort:'low'},instructions,input,tools,tool_choice:'required',parallel_tool_calls:false};
-      const onDiagnostic=async(value:import('./ceci-model-client').ModelDiagnostic)=>{await setting('ceci:modelDiagnostic:'+id,value);console.warn('ceci_openai_status',value.status,value.reason);};
+      const onDiagnostic=async(value:import('./ceci-model-client').ModelDiagnostic)=>{if(!testPolicy){const {blockProduction}=await import('./ceci-production-health');await blockProduction(value.reason);}await setting('ceci:modelDiagnostic:'+id,value);console.warn('ceci_openai_status',value.status,value.reason);};
       const data=testPolicy?await requestTestModel({id,role:'ceci',key,payload,signal:options?.signal,contextBefore:new TextEncoder().encode(JSON.stringify(payload)).length+contextSaved,onDiagnostic}):await requestCeciModel({key,signal:options?.signal,payload,onDiagnostic});
       await run('DELETE FROM settings WHERE key=?','ceci:modelDiagnostic:'+id);
       return Array.isArray(data.output)?data.output:[];
@@ -329,16 +329,24 @@ export async function publishCeciReply(id:string,reply:CeciReply){
   if(result.handoff?.reason==='compra_confirmada'&&!simulation){
     if(!await one("SELECT id FROM quotes WHERE id=? AND conversation_id=? AND deleted_at=0 AND superseded_by=''",result.handoff.quoteId,id))throw new Error('CECI_SUPERSEDED');
   }
+  const verifySend=async()=>{
+    if(simulation)return;
+    const cfg=await config(),{productionIncident}=await import('./ceci-production-health');
+    const incident=await productionIncident();if(incident)throw new Error(incident.reason);
+    if(!cfg.enabled||await getSetting('ceci:manualPause')||(await one('SELECT status FROM conversations WHERE id=?',id))?.status!=='bot')throw new Error('CECI_STOPPED');
+    if(c.channel==='whatsapp_web'){const {connection}=await import('./zapi');if(!(await connection())?.connected)throw new Error('CECI_STOPPED');}
+    if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
+  };
   let providerMessageId:string|undefined;
   if(reply.parts?.length){
     for(const [index,part] of reply.parts.entries()){
       const messageId=index===0?firstId:firstId+'-part-'+(index+1);
       if(await one('SELECT id FROM messages WHERE id=?',messageId))continue;
       if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
-      const providerMessageId=!simulation?await sendWhatsapp(c,part.body):undefined;
+      await verifySend();const providerMessageId=!simulation?await sendWhatsapp(c,part.body):undefined;
       await run('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created) VALUES (?,?,?,?,?,?,?)',messageId,id,'assistant',part.body,simulation?'saved':'accepted',JSON.stringify(part.card),Date.now());if(providerMessageId&&c.channel==='whatsapp_web'){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}
     }
-  }else if(!simulation&&!existing)providerMessageId=await sendWhatsapp(c,reply.body);
+  }else if(!simulation&&!existing){await verifySend();providerMessageId=await sendWhatsapp(c,reply.body);}
   // The message and the memory are saved together so another worker cannot answer the same batch.
   result.memory.updatedAt=Date.now();
   const previousQuoteId=result.previousQuoteId;
@@ -357,10 +365,11 @@ export async function publishCeciReply(id:string,reply:CeciReply){
   await db().batch(statements);if(providerMessageId&&c.channel==='whatsapp_web'){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,firstId);}
   if(result.draft&&!simulation)for(const line of result.draft.lines)await recordAddedProduct(db(),line.productId).catch(()=>{});
   if(result.handoff){
+    if(!simulation&&(await one('SELECT status FROM conversations WHERE id=?',id))?.status!=='bot')return;
     const operation=await config();
     const queued=operation.sharedInbox&&operation.handoffAssignment==='manual';
     const attendant=simulation||queued?'a equipe':await routeToAttendant(id,operation.team);
-    if(queued&&!simulation)await run("UPDATE conversations SET status='human',assigned='',assigned_user_id='',updated=? WHERE id=?",Date.now(),id);
+    if(queued&&!simulation){const moved=await run("UPDATE conversations SET status='human',assigned='',assigned_user_id='',updated=? WHERE id=? AND status='bot'",Date.now(),id);if(!moved.meta.changes)return;}
     if(simulation)await run("UPDATE conversations SET status='human' WHERE id=?",id);
     if(result.handoff.reason==='compra_confirmada')await run("UPDATE messages SET card_data=json_set(card_data,'$.status','approved') WHERE conversation_id=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.id') ELSE NULL END=?",id,result.handoff.quoteId);
     const label=result.handoff.reason==='compra_confirmada'?'Compra confirmada após cotação':result.handoff.reason==='catalogo_listado'?'Produtos listados · aguardando atendente':result.handoff.reason;
