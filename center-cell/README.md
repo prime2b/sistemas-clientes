@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 96.
-- Commit de origem: `70d1b41e04d75b4c233d09e9a78a8e290d312355`.
+- Sites: versão 97.
+- Commit de origem: `54a3ab70d7a63ce250b3874e447cfc45e5427b04`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Navegação lateral sem barra visível
+
+A versão 97 mantém a rolagem nativa por roda do mouse, touchpad, toque e teclado nos menus expandido, recolhido e móvel. As barras visíveis e o deslocamento horizontal ficam ocultos para os menus da central e das atendentes. Estilos das demais áreas e funções preservados.
 
 ## Mídias completas no chat
 
