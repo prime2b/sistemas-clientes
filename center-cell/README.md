@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 100.
-- Commit de origem: `66672cab03dbe401d5ddf679786390c5e3586e9e`.
+- Sites: versão 101.
+- Commit de origem: `7ff62ec8858121348c5f87b0c6234431259577ae`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Menu lateral
+
+A versão 101 remove somente o card de homologação/preparação do menu lateral, mantendo todas as funções e o estado de produção.
 
 ## Recuperação da ativação em sessão já conectada
 

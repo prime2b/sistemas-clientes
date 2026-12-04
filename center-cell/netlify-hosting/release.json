@@ -1,6 +1,6 @@
 {
-  "version": 100,
-  "sourceCommit": "66672cab03dbe401d5ddf679786390c5e3586e9e",
-  "release": "Recuperação automática da Ceci em sessão já conectada",
+  "version": 101,
+  "sourceCommit": "7ff62ec8858121348c5f87b0c6234431259577ae",
+  "release": "Remoção do card de homologação no menu lateral",
   "date": "2026-12-04"
 }
