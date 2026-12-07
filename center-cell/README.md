@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 102.
-- Commit de origem: `c84d291155b13e000ef47b069acfae2044ab6cf1`.
+- Sites: versão 103.
+- Commit de origem: `6a2b1525590c13ff6b4e9bb64e424f6f217de7e5`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Retomada de conversas após recuperação da IA
+
+A versão 103 distingue notas de falha técnica de encaminhamentos reais. Após a recuperação da OpenAI, uma nova mensagem elegível faz a Ceci retomar a mesma conversa se não houve intervenção humana. A decisão considera o contexto da sessão, a proteção do histórico, a ordem dos eventos e falhas com envio incerto. O teste de recuperação não responde ao histórico. Testes de rotas reais e compiladas reproduzem a falha por créditos seguida de nova saudação do mesmo cliente, incluindo preservação da atribuição e encaminhamento comercial.
 
 ## Ativação da Ceci independente do histórico
 

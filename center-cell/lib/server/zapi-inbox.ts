@@ -1,6 +1,7 @@
 import * as core from './core';
 import * as zapi from './zapi';
 import {CECI_SESSION_IDLE_MS,openingGreeting} from './ceci-policy';
+import {ceciDiagnostic} from '../ceci-diagnostics';
 const boundaryKey='zapi:inboxBoundary';
 export function messageMoment(value:unknown){const n=Number(value);return Number.isFinite(n)&&n>0?(n<1e12?n*1000:n):0;}
 export function contactKey(value:unknown){const raw=String(value||'').replace(/@s\.whatsapp\.net$/,'');return /^\d{10,15}$/.test(raw)?raw:/^\d{8,25}@lid$/.test(raw)?'lid:'+raw.slice(0,-4):'';}
@@ -112,6 +113,50 @@ export async function protectedContact(instance:string,phones:string[],conversat
  return false;
 }
 export async function releaseContact(conversationId:string){const instance=await zapi.instanceId(),boundary=await inboxBoundary(instance);if(boundary&&!boundary.offline&&Number(boundary.epoch))await core.setting('zapi:released:'+conversationId,{epoch:boundary.epoch});}
+
+// Only failures known to occur before sending a response can be automatically
+// resumed. A protected context, unsupported media or unconfirmed provider send
+// must remain with the team. The exact existing note IDs also cover v102 data.
+const resumableFailures=new Set(['CECI_MODEL_CREDITS','CECI_MODEL_QUOTA','CECI_MODEL_SPEND','CECI_MODEL_USAGE','CECI_MODEL_LIMIT','CECI_MODEL_AUTH','CECI_MODEL_ACCESS','CECI_MODEL_REQUEST','CECI_MODEL_UNAVAILABLE','CECI_MODEL_RATE_LIMIT','CECI_MODEL_TEMPORARY','CECI_MODEL_NETWORK','CECI_TIMEOUT','timeout','CECI_TOOL_LIMIT']);
+const failureNotes=new Set([...resumableFailures].map(reason=>'Encaminhamento para a equipe: '+ceciDiagnostic(reason)));
+type Hold={kind:'human'|'untouched'|'context'|'technical';admitted:boolean;knownAt:number};
+const humanHold:Hold={kind:'human',admitted:false,knownAt:0};
+/** Distinguish an automatic fault queue from a real human handoff. Always
+ * retain the current ownership and respect explicit actions during the session. */
+export async function classifyCeciHold(c:Record<string,any>|null,epoch:number):Promise<Hold>{
+ if(!c||c.status!=='human'||c.assigned||c.assigned_user_id||Number(c.claimed_at||0))return humanHold;
+ const id=String(c.id),[session,handback,retry,guard]=await Promise.all([core.getSetting('ceci:session:'+id),core.one("SELECT rowid AS seq FROM messages WHERE conversation_id=? AND role='note' AND body LIKE '% devolveu explicitamente o atendimento à Ceci.' ORDER BY rowid DESC LIMIT 1",id),core.getSetting('ceci:retry:'+id),core.getSetting('ceci:routeGuard:'+id)]);
+ const first=Math.max(Number(session?.firstSeq||0),Number(handback?.seq||0)+1);
+ const rows=await core.all("SELECT rowid AS seq,id,role,body FROM messages WHERE conversation_id=? AND rowid>=? AND role IN ('agent','assistant','note') ORDER BY rowid LIMIT 201",id,first);
+ if(rows.length>200)return humanHold;
+ let assistant=0,context=false,technical=false,technicalSeq=0,verifiedFailure=false,wasBot=false;
+ for(const row of rows){
+  if(row.role==='agent')return humanHold;
+  if(row.role==='assistant'){assistant=Number(row.seq);continue;}
+  const noteId=String(row.id),body=String(row.body);
+  if(noteId==='zapi-pause-'+id)continue;
+  if(noteId.startsWith('zapi-context-'+id+'-')||noteId.startsWith('zapi-human-'+id+'-')&&body==='Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.'){context=true;continue;}
+  const failurePrefix='ceci-failure-'+id+'-';
+  if(noteId.startsWith(failurePrefix)&&failureNotes.has(body)){
+   technical=true;technicalSeq=Number(row.seq);
+   if(noteId===failurePrefix+Number(retry?.target)&&resumableFailures.has(String(retry?.reason))&&body==='Encaminhamento para a equipe: '+ceciDiagnostic(retry.reason))verifiedFailure=true;
+   continue;
+  }
+  if(noteId.startsWith('zapi-hold-'+id+'-availability-')&&body==='Atendimento automático temporariamente indisponível. A Ceci retomará em uma nova mensagem elegível quando estiver ativa.'){technical=true;technicalSeq=Number(row.seq);wasBot=true;continue;}
+  if(failureNotes.has(body)&&(noteId.startsWith('ceci-incident-'+id+'-')||noteId.startsWith('zapi-human-'+id+'-incident-')||noteId.startsWith('zapi-hold-'+id+'-incident-'))){technical=true;technicalSeq=Number(row.seq);if(noteId.startsWith('zapi-hold-'+id+'-incident-'))wasBot=true;continue;}
+  return humanHold; // Includes commercial handoffs, operator actions and uncertain sends.
+ }
+ if(technical){
+  if(assistant&&(!verifiedFailure&&!wasBot||assistant>=technicalSeq||verifiedFailure&&assistant>=Number(retry.target)))return humanHold;
+  // A previously admitted customer turn can continue without a new greeting.
+  // Do not use the newer customer timestamp to bypass historical protection.
+  const failed=verifiedFailure?await core.one("SELECT id FROM messages WHERE conversation_id=? AND rowid=? AND role='user'",id,Number(retry.target)):null;
+  const admitted=!context&&Number(guard?.epoch)===epoch&&!!guard?.messageId&&(wasBot||verifiedFailure&&failed?.id===guard.messageId);
+  return {kind:'technical',admitted,knownAt:admitted?Number(guard.knownAt||0):0};
+ }
+ if(assistant)return humanHold;
+ return {kind:context?'context':'untouched',admitted:false,knownAt:0};
+}
 
 /** Clearly context-dependent replies cannot start a new automated quote. */
 export function continuationWithoutContext(text:string){

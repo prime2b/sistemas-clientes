@@ -1,6 +1,6 @@
 {
-  "version": 102,
-  "sourceCommit": "c84d291155b13e000ef47b069acfae2044ab6cf1",
-  "release": "Ativação independente do histórico do WhatsApp",
+  "version": 103,
+  "sourceCommit": "6a2b1525590c13ff6b4e9bb64e424f6f217de7e5",
+  "release": "Retomada de conversas após recuperação da IA",
   "date": "2026-12-07"
 }

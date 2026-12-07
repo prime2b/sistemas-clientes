@@ -3,7 +3,7 @@ import * as core from '../../../../lib/server/core';
 import * as zapi from '../../../../lib/server/zapi';
 import {recordZapiConnection} from '../../../../lib/server/whatsapp-connection';
 import {activateCeciForInbound,processCeci} from '../../../../lib/server/ceci-inbound';
-import {ensureInboxBoundary,messageMoment,protectedContact,continuationWithoutContext,clearConversationOpening,contactResetAt,protectObservedHumanContact} from '../../../../lib/server/zapi-inbox';
+import {ensureInboxBoundary,messageMoment,protectedContact,continuationWithoutContext,clearConversationOpening,contactResetAt,protectObservedHumanContact,classifyCeciHold} from '../../../../lib/server/zapi-inbox';
 import {productionIncident} from '../../../../lib/server/ceci-production-health';
 import {inboundMedia,rememberIncomingMedia,archiveIncomingMedia} from '../../../../lib/server/chat-media';
 import {mediaBody,parseMedia} from '../../../../lib/chat-media';
@@ -54,16 +54,16 @@ export async function POST(request:Request){
   const archive=()=>{if(attachment?.source)waitUntil(archiveIncomingMedia(id));};
   const lastInteraction=c?await core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('user','assistant','agent')",c.id):null;
   const unassigned=!!c&&!c.assigned&&!c.assigned_user_id&&!c.claimed_at;
-  const untouched=!!c&&unassigned&&c.status==='human'&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent','note') AND id NOT LIKE 'zapi-pause-%' LIMIT 1",c.id);
-  // A queue entry made only by the old startup gate is recoverable on a genuinely
-  // new opening. A human note, assignment, handoff or reply is not recoverable here.
-  const recoverable=!!c&&unassigned&&c.status==='human'&&!untouched&&!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent','note') AND id NOT LIKE 'zapi-pause-%' AND NOT (role='note' AND ((id LIKE 'zapi-human-%' AND body='Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.') OR id LIKE 'zapi-context-%')) LIMIT 1",c.id);
+  // A fault queue is not ownership. A recovered agent can resume only on a
+  // new inbound event; operator actions and actual handoffs still win.
+  const hold=await classifyCeciHold(c,Number(boundary?.epoch||0));
+  const untouched=hold.kind==='untouched',recoverable=hold.kind==='context',technical=hold.kind==='technical';
   const audio=media?.kind==='audio'&&!!attachment?.source;
   const opening=clearConversationOpening(text);
-  const knownAt=c?.status==='closed'?Math.max(Number(lastInteraction?.at||0),Number(c.updated||0)):unassigned&&(c?.status==='bot'||untouched)?Number(lastInteraction?.at||0):0;
+  const knownAt=technical?hold.knownAt:c?.status==='closed'?Math.max(Number(lastInteraction?.at||0),Number(c.updated||0)):unassigned&&(c?.status==='bot'||untouched)?Number(lastInteraction?.at||0):0;
   const historyComplete=!!boundary?.ready&&!Number(boundary.unclassified||0);
-  const knownSession=!!c&&(c.status==='bot'&&unassigned||c.status==='closed'||untouched&&Number(lastInteraction?.at||0)>=Number(boundary?.epoch||0));
-  const openingRequired=(!historyComplete&&!knownSession&&!resetAt)||recoverable;
+  const knownSession=!!c&&(c.status==='bot'&&unassigned||c.status==='closed'||technical&&hold.admitted||untouched&&Number(lastInteraction?.at||0)>=Number(boundary?.epoch||0));
+  const openingRequired=(!historyComplete&&!knownSession&&!resetAt)||recoverable||technical&&!hold.admitted;
   const protectedByHistory=await protectedContact(instance,[phone,alias],c?.id,{resetAt,knownAt});
   const ambiguous=(!c&&continuationWithoutContext(text))||(openingRequired&&!audio&&!opening);
   const protectedChat=protectedByHistory||ambiguous;
@@ -82,18 +82,20 @@ export async function POST(request:Request){
    await core.addMessage(cid,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',id,undefined,{id:'',name:'Equipe · WhatsApp'},undefined,media);archive();return ok();
   }
   const replied=c!.status==='human'&&!c!.assigned?!!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 LIMIT 1",cid):false;
-  const restart=eligible&&(untouched||recoverable&&(opening||audio)||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));
+  const restart=eligible&&(untouched||technical||recoverable&&(opening||audio)||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));
   await core.run('UPDATE conversations SET last_inbound=?,archived_at=0 WHERE id=?',Date.now(),cid);
-  const restarted=restart?!!(await core.run("UPDATE conversations SET status='bot',assigned='',assigned_user_id='',claimed_at=0 WHERE id=? AND status=? AND assigned=? AND assigned_user_id=? AND claimed_at=?",cid,c!.status,c!.assigned,c!.assigned_user_id,Number(c!.claimed_at||0))).meta.changes:false;
+  const restarted=restart?!!(await core.run("UPDATE conversations SET status='bot',assigned='',assigned_user_id='',claimed_at=0 WHERE id=? AND status=? AND assigned=? AND assigned_user_id=? AND claimed_at=? AND updated=?",cid,c!.status,c!.assigned,c!.assigned_user_id,Number(c!.claimed_at||0),Number(c!.updated||0))).meta.changes:false;
   if(!eligible)await core.run("UPDATE conversations SET status='human' WHERE id=? AND status IN ('bot','closed')",cid);
   await core.addMessage(cid,'user',media?mediaBody(media):text||'[Mídia recebida. Atendimento humano necessário.]','received',id,undefined,undefined,undefined,media);archive();
-  if(restarted&&(!untouched||recoverable))await core.beginCeciSession(cid,id);
+  if(restarted&&!untouched&&!technical)await core.beginCeciSession(cid,id);
   const photo=String(p.senderPhoto||p.photo||'');try{const url=new URL(photo);if(url.protocol==='https:'&&/(^|\.)(whatsapp\.net|fbcdn\.net|z-api\.io)$/.test(url.hostname))await core.setting('chatAvatar:'+cid,{url:url.href,at:Date.now()});}catch{}
   if(!eligible){
-   const reason=incident?'Encaminhamento para a equipe: '+incident.message:protectedByHistory||!fresh?'Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.':ambiguous?'Contexto anterior não confirmado. A equipe mantém o atendimento até uma nova solicitação clara.':(media||!text)?'Mídia recebida; necessário atendimento humano.':'';
-   if(reason)await core.addMessage(cid,'note',reason,'saved',(ambiguous&&!protectedByHistory&&fresh&&!incident?'zapi-context-':'zapi-human-')+cid+'-'+(incident?'incident-'+incident.at:(media||!text)?'media':String(boundary?.epoch||0)));
+   const reason=protectedByHistory||!fresh?'Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.':ambiguous?'Contexto anterior não confirmado. A equipe mantém o atendimento até uma nova solicitação clara.':(media&&!audio||!text&&!audio)?'Mídia recebida; necessário atendimento humano.':incident?'Encaminhamento para a equipe: '+incident.message:'';
+   if(reason)await core.addMessage(cid,'note',reason,'saved',(ambiguous&&!protectedByHistory&&fresh?'zapi-context-':incident&&reason==='Encaminhamento para a equipe: '+incident.message&&c!.status==='bot'?'zapi-hold-':'zapi-human-')+cid+'-'+(incident&&reason==='Encaminhamento para a equipe: '+incident.message?'incident-'+incident.at:(media||!text)?'media':String(boundary?.epoch||0)));
+   else if(c!.status==='bot'&&fresh&&p.fromMe===false&&!canRun)await core.addMessage(cid,'note','Atendimento automático temporariamente indisponível. A Ceci retomará em uma nova mensagem elegível quando estiver ativa.','saved','zapi-hold-'+cid+'-availability-'+id);
    else if(manualPause)await core.addMessage(cid,'note','A Ceci está pausada. Ative-a para responder às próximas mensagens ou assuma o atendimento.','saved','zapi-pause-'+cid);
   }else if((await core.one('SELECT status FROM conversations WHERE id=?',cid))?.status==='bot'){
+   if(restarted&&technical)console.info('ceci_conversation_resumed_after_failure');
    // A scan may discover a previous owner during model generation. Recheck
    // this exact admission before any outbound send, including known LIDs.
    await core.setting('ceci:routeGuard:'+cid,{messageId:id,epoch:boundary!.epoch,phones:[phone,alias].filter(Boolean),knownAt});
