@@ -1,15 +1,15 @@
 import * as core from './core';
 import * as zapi from './zapi';
 import {productionIncident} from './ceci-production-health';
-import {inboxBoundary} from './zapi-inbox';
+import {ensureInboxBoundary,scheduleInboxPreparation} from './zapi-inbox';
 import {CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 
 /** Runtime prerequisites, independent of historical test/first-message badges. */
 export async function ceciAutomationReadiness(cfg:Record<string,any>){
  const blockers:string[]=[];
  if(cfg.whatsappMode!=='web')return {ready:false,blockers:['Selecione a conexão do WhatsApp pela Z-API.']};
- const [incident,openai,erp,catalog,credentials,webhook,connection,instance]=await Promise.all([
-  productionIncident(),core.secret('OPENAI_API_KEY'),core.secret('MERCADOPHONE_API_KEY'),core.one('SELECT 1 AS present FROM products LIMIT 1'),zapi.credentialsReady(),zapi.webhookConfigured(),zapi.connection(),zapi.instanceId()
+ const [incident,openai,erp,catalog,credentials,webhook,connection]=await Promise.all([
+  productionIncident(),core.secret('OPENAI_API_KEY'),core.secret('MERCADOPHONE_API_KEY'),core.one('SELECT 1 AS present FROM products LIMIT 1'),zapi.credentialsReady(),zapi.webhookConfigured(),zapi.connection()
  ]);
  if(incident)blockers.push(incident.message);
  if(!openai)blockers.push('Configure a chave da IA.');
@@ -18,7 +18,7 @@ export async function ceciAutomationReadiness(cfg:Record<string,any>){
  if(!credentials)blockers.push('Complete as credenciais da Z-API.');
  if(!webhook)blockers.push('Configure o recebimento de mensagens.');
  if(!connection?.connected)blockers.push('Conecte o WhatsApp pelo QR Code.');
- else if(!(await inboxBoundary(instance))?.ready)blockers.push('Protegendo as conversas existentes do WhatsApp. Aguarde a preparação da fila.');
+
  return {ready:blockers.length===0,blockers,incident};
 }
 
@@ -44,8 +44,9 @@ export async function reconcileConnectedCeci(defer?:(task:Promise<void>)=>void){
  const fresh=!!connection&&Date.now()-Number(connection.at||0)<60_000;
  let needPrepare=false;
  if(fresh&&connection?.connected){
-  if(!current||!cfg.enabled&&!paused){const {activateCeciForInbound}=await import('./ceci-inbound');if(await activateCeciForInbound(cfg))return core.config();}
-  const [webhook,boundary]=await Promise.all([zapi.webhookConfigured(),inboxBoundary(await zapi.instanceId())]);needPrepare=!webhook||!boundary?.ready;
+  const instance=await zapi.instanceId();await ensureInboxBoundary(instance);needPrepare=!await zapi.webhookConfigured();
+  if(!current||!cfg.enabled&&!paused||!await core.getSetting('check:ceciActivation')){const {activateCeciForInbound}=await import('./ceci-inbound');if(await activateCeciForInbound(cfg))cfg=await core.config();}
+  if(!needPrepare){const startup=await core.getSetting('zapi:startupError');if(startup)await core.setting('zapi:startupError',null);await scheduleInboxPreparation(instance,defer);}
  }
  if(!fresh||needPrepare){
   const now=Date.now(),lease='ceci:connectionReconcile',claim=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE COALESCE(CAST(json_extract(settings.value,'$.expires') AS INTEGER),0)<?",lease,JSON.stringify({expires:now+(needPrepare?15_000:60_000)}),now);

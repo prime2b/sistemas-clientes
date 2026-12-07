@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 101.
-- Commit de origem: `7ff62ec8858121348c5f87b0c6234431259577ae`.
+- Sites: versão 102.
+- Commit de origem: `c84d291155b13e000ef47b069acfae2044ab6cf1`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Ativação da Ceci independente do histórico
+
+A versão 102 separa a conexão e ativação reais da listagem de chats antigos. O histórico é processado em segundo plano, com páginas limitadas, diagnóstico e retentativas. Novas mensagens elegíveis são atendidas mesmo durante uma falha de listagem; conversas humanas, eventos antigos e duplicados continuam protegidos. O estado operacional real é registrado separadamente. A recuperação de sessão já conectada, a proteção de posse durante geração, a transcrição e a atualização de token passaram nos testes de regressão, incluindo rotas compiladas.
 
 ## Menu lateral
 

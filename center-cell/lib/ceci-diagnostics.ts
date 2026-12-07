@@ -17,6 +17,7 @@ export function ceciDiagnostic(reason:string){
     timeout:'A resposta ultrapassou o tempo desta tentativa. Retome para continuar com o contexto salvo.',
     CECI_AUDIO_UNAVAILABLE:'Não foi possível obter o áudio do cliente. Confira o arquivo no WhatsApp ou peça o reenvio.',
     CECI_AUDIO_TRANSCRIPTION:'Não foi possível transcrever o áudio. A gravação e o contexto foram mantidos para a equipe.',
+    CECI_CONTEXT_PROTECTED:'Foi identificada atividade anterior ou uma nova conexão. A equipe recebeu a conversa para preservar o atendimento existente.',
     CECI_AUDIO_CONTEXT:'O áudio depende de uma conversa anterior. A equipe recebeu a transcrição para continuar com o contexto correto.',
     CECI_AUDIO_EMPTY:'Não foi possível identificar uma fala no áudio. A equipe pode ouvir a gravação e continuar.',
     CECI_TOOL_LIMIT:'A agente chegou ao limite de etapas desta tentativa. Confira as instruções e retome o atendimento.'

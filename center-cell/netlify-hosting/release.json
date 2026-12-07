@@ -1,6 +1,6 @@
 {
-  "version": 101,
-  "sourceCommit": "7ff62ec8858121348c5f87b0c6234431259577ae",
-  "release": "Remoção do card de homologação no menu lateral",
-  "date": "2026-12-04"
+  "version": 102,
+  "sourceCommit": "c84d291155b13e000ef47b069acfae2044ab6cf1",
+  "release": "Ativação independente do histórico do WhatsApp",
+  "date": "2026-12-07"
 }

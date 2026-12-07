@@ -3,6 +3,7 @@ import {drainCeci} from './ceci-queue';
 import {integrationStatus} from './integrations';
 import * as zapi from './zapi';
 import {ceciAutomationReadiness,adoptConnectedActivationPolicy} from './ceci-activation';
+import {ensureInboxBoundary} from './zapi-inbox';
 import {productionIncident,blockProduction} from './ceci-production-health';
 import {ceciDiagnostic} from '../ceci-diagnostics';
 
@@ -12,17 +13,24 @@ const foregroundBudgetMs=60_000;
 // A connection or credential update pauses the old configuration. Once both
 // services are usable, the next real inbound message starts the assistant.
 // A later explicit pause wins for that connection. The legacy pause is adopted once.
+export async function recordCeciActivation(active:boolean,reason=''){
+  const at=Date.now();const value={active,at,reason,historyIndependent:true};
+  const changed=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE json_extract(settings.value,'$.active') IS NOT ? OR json_extract(settings.value,'$.reason') IS NOT ? OR json_extract(settings.value,'$.historyIndependent') IS NOT 1",'check:ceciActivation',JSON.stringify(value),active?1:0,reason);
+  if(changed.meta.changes)console.info('ceci_production_activation',active?'active':reason);
+  return active;
+}
 export async function activateCeciForInbound(cfg:Record<string,any>,options?:{preservePause?:boolean}){
   if(cfg.whatsappMode==='web'){
-    if(!(await ceciAutomationReadiness(cfg)).ready)return false;
+    const readiness=await ceciAutomationReadiness(cfg);if(!readiness.ready)return recordCeciActivation(false,'prerequisites');
+    if(!await ensureInboxBoundary(await zapi.instanceId()))return recordCeciActivation(false,'connection');
     if(!options?.preservePause)await adoptConnectedActivationPolicy();
-    if(await core.getSetting('ceci:manualPause'))return false;
-    if(cfg.enabled)return true;
+    if(await core.getSetting('ceci:manualPause'))return recordCeciActivation(false,'manual_pause');
+    if(cfg.enabled)return recordCeciActivation(true);
     // Change only the enabled flag, preserving concurrent persona edits and
     // an explicit new pause saved during the readiness check.
     await core.run("UPDATE settings SET value=json_set(value,'$.enabled',json('true')) WHERE key='config' AND json_extract(value,'$.whatsappMode')='web' AND NOT EXISTS(SELECT 1 FROM settings WHERE key='ceci:manualPause' AND value='true') AND NOT EXISTS(SELECT 1 FROM settings WHERE key='ceci:productionIncident' AND json_extract(value,'$.active')=1)");
     cfg.enabled=!!(await core.config()).enabled;
-    return cfg.enabled&&!await core.getSetting('ceci:manualPause')&&!await productionIncident();
+    const active=cfg.enabled&&!await core.getSetting('ceci:manualPause')&&!await productionIncident();return recordCeciActivation(active,active?'':'prerequisites');
   }else{
     if(await core.getSetting('ceci:manualPause')||await productionIncident())return false;
     if(cfg.enabled)return true;

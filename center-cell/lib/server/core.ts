@@ -16,7 +16,7 @@ import {ensureTestPolicy,requestTestModel} from './playground-meter';
 import {readCeciMemory,mergeProducts} from './ceci-memory';
 import {productMessage,catalogMessages,quoteMessage,parseChatCard,type ChatCardData,type CatalogItem} from '../chat-cards';
 import {recordAddedProduct} from './catalog';
-import type {ChatMedia} from '../chat-media';
+import {parseMedia,type ChatMedia} from '../chat-media';
 export const runtime = env as unknown as Record<string,string> & {DB:D1Database};
 export const db=()=>runtime.DB;
 export const all=async(sql:string,...args:unknown[]) => (await db().prepare(sql).bind(...args).all()).results as Record<string,any>[];
@@ -217,11 +217,12 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     const firstSeq=Number((await getSetting('ceci:session:'+id))?.firstSeq||0);
     const answered=Number((await getSetting('ceci:answered:'+id))?.seq||0);
     const lastAgent=Number((await one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 AND rowid<=?",id,target))?.seq||0);
-    const audio=await all("SELECT id FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
+    const audio=await all("SELECT id,media_data FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
     if(audio.length){const {transcribeAudio}=await import('./ceci-audio');for(const message of audio){await active();await transcribeAudio(message.id,options?.signal||AbortSignal.timeout(25000));}
       // The same context guard used for the first text also applies to speech.
       const first=await one("SELECT rowid AS seq,body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid LIMIT 1",id);
       if(Number(first?.seq)===target&&audio.length===1){const {continuationWithoutContext}=await import('./zapi-inbox');if(continuationWithoutContext(String(first?.body||'')))throw new Error('CECI_AUDIO_CONTEXT');}
+      if(audio.some(message=>parseMedia(message.media_data)?.openingGuard)){const {clearConversationOpening}=await import('./zapi-inbox');const fragments=await all("SELECT body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);if(!clearConversationOpening(fragments.map(m=>m.body).join(' ')))throw new Error('CECI_AUDIO_CONTEXT');}
     }
   }
   await active();
@@ -359,7 +360,11 @@ export async function publishCeciReply(id:string,reply:CeciReply){
     const cfg=await config(),{productionIncident}=await import('./ceci-production-health');
     const incident=await productionIncident();if(incident)throw new Error(incident.reason);
     if(!cfg.enabled||await getSetting('ceci:manualPause')||(await one('SELECT status FROM conversations WHERE id=?',id))?.status!=='bot')throw new Error('CECI_STOPPED');
-    if(c.channel==='whatsapp_web'){const {connection}=await import('./zapi');if(!(await connection())?.connected)throw new Error('CECI_STOPPED');}
+    if(c.channel==='whatsapp_web'){
+      const {connection,instanceId}=await import('./zapi');if(!(await connection())?.connected)throw new Error('CECI_STOPPED');
+      const guard=await getSetting('ceci:routeGuard:'+id),latest=await latestCeciInbound(id);
+      if(guard?.messageId===latest?.id){const {inboxBoundary,protectedContact}=await import('./zapi-inbox');const instance=await instanceId(),boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||boundary.epoch!==guard.epoch||await protectedContact(instance,Array.isArray(guard.phones)?guard.phones:[c.phone],id,{knownAt:Number(guard.knownAt||0)}))throw new Error('CECI_CONTEXT_PROTECTED');}
+    }
     if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
   };
   let providerMessageId:string|undefined;

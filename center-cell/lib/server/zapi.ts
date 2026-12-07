@@ -75,7 +75,7 @@ export async function setup(force=false){
  const notify=await call('/update-notify-sent-by-me','PUT',{notifySentByMe:true});if(notify?.value!==true)throw new Error('A Z-API não confirmou o recebimento das mensagens enviadas pela equipe.');
  await core.setting('zapi:webhooks',{ok:true,at:Date.now(),fingerprint:await fingerprint()});
 }
-export async function status(){const result=await call('/status');if(typeof result?.connected!=='boolean')throw new Error('A Z-API retornou um status de conexão inválido. Tente novamente.');const state=result.connected?'connected':'offline';await recordZapiConnection(state,await instanceId());return {state,provider:'zapi',...(typeof result.phone==='string'?{phone:result.phone}:{}),smartphoneConnected:result.smartphoneConnected===true};}
+export async function status(deferPreparation?:(task:Promise<void>)=>void){const result=await call('/status');if(typeof result?.connected!=='boolean')throw new Error('A Z-API retornou um status de conexão inválido. Tente novamente.');const state=result.connected?'connected':'offline';await recordZapiConnection(state,await instanceId(),'',false,{deferPreparation});return {state,provider:'zapi',...(typeof result.phone==='string'?{phone:result.phone}:{}),smartphoneConnected:result.smartphoneConnected===true};}
 export function qrView(result:any){
  const image=typeof result==='string'?result:result?.value||result?.qrcode||result?.qrCode;
  const value=typeof image==='string'?(image.startsWith('data:image/png;base64,')?image:'data:image/png;base64,'+image):'';
@@ -86,7 +86,7 @@ export function qrView(result:any){
 export async function armCeciOnConnect(){await core.setting('zapi:startOnConnect',{instanceId:await instanceId(),pending:true,at:Date.now()});}
 export async function cancelCeciOnConnect(){await core.setting('zapi:startOnConnect',{instanceId:await instanceId(),pending:false,at:Date.now()});}
 export async function connect(deferPreparation?:(task:Promise<void>)=>void){
- await armCeciOnConnect();const current=await status();if(current.state==='connected')return current;
+ await armCeciOnConnect();const current=await status(deferPreparation);if(current.state==='connected')return current;
  const view=qrView(await call('/qr-code/image'));
  if(view.state==='qr'){
   const preparation=setup().catch(async()=>{await core.setting('zapi:startupError',{at:Date.now(),message:'A preparação do recebimento está pendente. Use Reparar recebimento para tentar novamente.'});console.warn('zapi_pairing_receiver_pending');});
