@@ -1,8 +1,8 @@
-import {assistantTools,buildAssistantInstructions,safeToolError,type AssistantConfig,type AssistantContext} from './assistant-agent.ts';
+import {assistantTools,dailyCatalogTool,buildAssistantInstructions,safeToolError,type AssistantConfig,type AssistantContext} from './assistant-agent.ts';
 import {applyContext,mergeProducts,patchOrder,replyViolation,type CeciMemory,type RequestedItem,type KnownProduct} from './ceci-memory.ts';
 import type {QuoteDraft} from '../erp/quote.ts';
 import type {ProductOption,CatalogItem} from '../chat-cards.ts';
-import {commercialProfileEvidence} from './ceci-catalog.ts';
+import {commercialProfileEvidence,multipleCatalogRequests} from './ceci-catalog.ts';
 import {confirmsPurchase} from '../ceci-purchase.ts';
 export {confirmsPurchase} from '../ceci-purchase.ts';
 export type AgentMessage={id:string;role:string;body:string;created:number};
@@ -20,7 +20,7 @@ export type AgentPorts={
 };
 export type AgentCheckpoint={input:Output[];memory:CeciMemory;context:AssistantContext;draft?:QuoteDraft;products?:ProductOption[];catalog?:CatalogItem[];catalogQuery?:string;checkedAt:number;hasCurrentConsultation:boolean;step:number;evidence:AgentMessage[]};
 export type AgentResult={text:string;nextStep:string;memory:CeciMemory;profile:AssistantContext['profile'];draft?:QuoteDraft;products?:ProductOption[];catalog?:CatalogItem[];checkedAt:number;previousQuoteId:string;handoff?:{reason:string;summary:string;quoteId:string|null;messageId:string}};
-export async function runCeciAgent(args:{config:AssistantConfig;context:AssistantContext;memory:CeciMemory;messages:AgentMessage[];quotePresentedAt:number;ports:AgentPorts;checkpoint?:AgentCheckpoint;representedProducts?:number[];initialCandidates?:{busca:string;items:KnownProduct[];count:number}[];initialCatalog?:{query:string;items:CatalogItem[];checkedAt:number}}):Promise<AgentResult>{
+export async function runCeciAgent(args:{config:AssistantConfig;context:AssistantContext;memory:CeciMemory;messages:AgentMessage[];quotePresentedAt:number;ports:AgentPorts;checkpoint?:AgentCheckpoint;representedProducts?:number[];initialCandidates?:{busca:string;items:KnownProduct[];count:number}[];initialCatalog?:{query:string;items:CatalogItem[];checkedAt:number};dailyCatalog?:boolean}):Promise<AgentResult>{
   const {ports,config}=args;
   const resumed=args.checkpoint;
   const memory=structuredClone(resumed?.memory||args.memory);
@@ -45,6 +45,8 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
   const latestUser=args.messages.filter(m=>m.role==='user').at(-1);
   const lastAssistant=latestUser?args.messages.slice(0,args.messages.indexOf(latestUser)).filter(m=>m.role!=='user').at(-1)?.body||'':'';
   const catalogFlow=config.flowMode==='catalog_handoff';
+  const multiRequested=!!args.dailyCatalog&&catalogFlow&&multipleCatalogRequests(args.messages);
+  const tools=args.dailyCatalog&&catalogFlow?[...assistantTools,dailyCatalogTool]:assistantTools;
   const acceptedQuote=!catalogFlow&&!!latestUser&&!!memory.currentQuoteId&&!!args.quotePresentedAt&&latestUser.created>=args.quotePresentedAt&&confirmsPurchase(latestUser.body,lastAssistant,memory.cart);
   const requestedRefresh=/atualiz|recalcul|revalid|refa[çz]|nova\s+(?:cota[çc][aã]o|consulta)|novo\s+or[çc]amento|(?:consult|confer).{0,30}(?:novamente|de novo)|retom|recuper/i.test(latestUser?.body||'');
   const sameOrder=(next:RequestedItem[])=>next.length===memory.cart.length&&next.every(item=>memory.cart.some(old=>old.productId===item.productId&&old.quantity===item.quantity));
@@ -54,12 +56,12 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
     applyContext(memory,ctx,evidenceIds);memory.introduced=true;
     return {text,nextStep,memory,profile:context.profile,draft,products,catalog,checkedAt,previousQuoteId:args.memory.currentQuoteId};
   };
-  const catalogHandoff=(query:string):AgentResult=>{
+  const catalogHandoff=(query:string,pending:string[]=[]):AgentResult=>{
     const original=catalog||[],available=original.filter(p=>p.status==='available');
     catalog=available.length?available:undefined;products=undefined;draft=undefined;
     memory.lastOptions=available.map(p=>p.productId);
     memory.pending='Equipe confirmar escolha e quantidade e montar o orçamento final.';memory.nextAction='Aguardar atendente na central compartilhada.';
-    const reply=finish(available.length?'Estas são as opções disponíveis para o que você pediu:':original.some(p=>p.status==='unconfirmed')?'Não consegui confirmar os valores e a disponibilidade agora. A equipe vai conferir com você.':'Não localizei opções disponíveis para esse pedido agora. Vou passar para a equipe conferir.',available.length?'Vou passar para a equipe continuar com você.':'',undefined);
+    const reply=finish(available.length?'Estas são as opções disponíveis para o que você pediu:':(pending.length||original.some(p=>p.status==='unconfirmed'))?'Não consegui confirmar os valores e a disponibilidade agora. A equipe vai conferir com você.':'Não localizei opções disponíveis para esse pedido agora. Vou passar para a equipe conferir.',available.length?(pending.length?'A equipe também vai conferir '+pending.join('; ')+'. ':'')+'Vou passar para a equipe continuar com você.':'',undefined);
     reply.handoff={reason:available.length?'catalogo_listado':'informacao_nao_confirmada',summary:'Pedido consultado: '+query+'. Produtos confirmados apresentados: '+available.map(p=>p.productId+' — '+p.name).join('; ')+'. Informações já fornecidas pelo cliente: '+args.messages.filter(m=>m.role==='user').slice(-8).map(m=>m.body).join(' | ')+'. A equipe continuará escolha, quantidade, orçamento e compra.',quoteId:null,messageId:latestUser!.id};
     return reply;
   };
@@ -70,7 +72,7 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
   if(catalogFlow&&catalog?.length)return catalogHandoff(catalogQuery||'Pedido do cliente');
   for(let step=resumed?.step||0;step<12;step++){
     await ports.active();
-    const output=await ports.respond(buildAssistantInstructions(config,context),input.map(row=>{if(row.type!=='function_call_output'||typeof row.output!=='string')return row;try{return {...row,output:JSON.stringify(JSON.parse(row.output),(key,value)=>key==='stock'?undefined:value)};}catch{return row;}}),acceptedQuote?assistantTools.filter(tool=>tool.name==='encaminhar_humano'):catalogFlow?assistantTools.filter(tool=>!['consultar_e_orcar','recuperar_orcamento','consultar_opcoes','definir_perfil'].includes(tool.name)):assistantTools);
+    const output=await ports.respond(buildAssistantInstructions(config,context)+(multiRequested?'\nO cliente enviou vários pedidos. Use listar_catalogos_em_lote com TODAS as buscas distintas na mesma chamada; não finalize após o primeiro item. Se faltar identificação de uma peça, peça esclarecer ou encaminhe essa pendência sem inventar preços.':''),input.map(row=>{if(row.type!=='function_call_output'||typeof row.output!=='string')return row;try{return {...row,output:JSON.stringify(JSON.parse(row.output),(key,value)=>key==='stock'?undefined:value)};}catch{return row;}}),acceptedQuote?tools.filter(tool=>tool.name==='encaminhar_humano'):catalogFlow?tools.filter(tool=>!['consultar_e_orcar','recuperar_orcamento','consultar_opcoes','definir_perfil'].includes(tool.name)):tools);
     await ports.active();
     input.push(...output);
     const calls=output.filter(item=>item.type==='function_call');
@@ -84,9 +86,18 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
         }else if(acceptedQuote&&call.name!=='encaminhar_humano'){
           // Enforce the state even if a provider returns a tool that was not offered.
           result=purchaseContext();
+        }else if(call.name==='listar_catalogos_em_lote'&&args.dailyCatalog&&catalogFlow){
+          if(!ports.catalog)throw new Error('ERP_NETWORK_ERROR');
+          const queries=Array.isArray(a.buscas)?[...new Set(a.buscas.map((q:unknown)=>String(q).trim().slice(0,160)).filter(Boolean))] as string[]:[];
+          if(queries.length<2||queries.length>8)throw new Error('INVALID_SEARCH');
+          const combined=new Map<number,CatalogItem>(),pending:string[]=[];checkedAt=Date.now();
+          // Keep bounded concurrency: each single catalog already fetches up to eight live SKUs.
+          for(const query of queries){await ports.active();try{const found=await ports.catalog(query);await ports.active();checkedAt=Math.min(checkedAt,found.checkedAt);if(!found.items.some(p=>p.status==='available'))pending.push(query);for(const item of found.items){if(!combined.has(item.productId)||item.status==='available')combined.set(item.productId,item);}}catch(error){await ports.active();pending.push(query);}}
+          catalog=[...combined.values()];mergeProducts(memory,catalog.map(p=>({id:p.productId,name:p.name})));return catalogHandoff(queries.join(' | '),pending);
         }else if(call.name==='listar_todas_opcoes'){
           if(context.profile!=='lojista')throw new Error('B2B_PROFILE_REQUIRED');
           if(!ports.catalog)throw new Error('ERP_NETWORK_ERROR');
+          if(multiRequested){result={error:'MULTIPLE_REQUESTS_USE_BATCH',note:'Use listar_catalogos_em_lote com todas as solicitações distintas do cliente.'};}else{
           const query=String(a.busca||'').trim().slice(0,160);
           const found=await ports.catalog(query);await ports.active();
           if(catalogFlow){catalog=found.items;checkedAt=found.checkedAt;mergeProducts(memory,found.items.map(p=>({id:p.productId,name:p.name})));return catalogHandoff(query);}
@@ -100,7 +111,7 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
               unavailable:found.items.filter(item=>item.status==='unavailable').length,
               unconfirmed:found.items.filter(item=>item.status==='unconfirmed').length,
               note:'Todos os SKUs encontrados serão exibidos em cards pelo servidor ao chamar responder_cliente, sem você reescrever preços. Itens sem confirmação ficam identificados. Faça uma única pergunta útil depois da lista.'};
-          }
+          }}
         }else if(call.name==='buscar_catalogos'){
           const queries=Array.isArray(a.buscas)?[...new Set(a.buscas.map((q:unknown)=>String(q).trim().slice(0,160)).filter(Boolean))] as string[]:[];
           if(!queries.length||queries.length>6)throw new Error('INVALID_SEARCH');

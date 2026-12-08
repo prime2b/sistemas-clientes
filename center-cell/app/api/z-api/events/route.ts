@@ -9,6 +9,7 @@ import {inboundMedia,rememberIncomingMedia,archiveIncomingMedia} from '../../../
 import {mediaBody,parseMedia} from '../../../../lib/chat-media';
 import {shouldRestartWithCeci} from '../../../../lib/server/ceci-policy';
 import {activeHoliday,markHolidayObserved,sendHolidayNotice} from '../../../../lib/server/holiday';
+import {sessionPolicy,routeDailyInbound} from '../../../../lib/server/daily-inbox';
 export const dynamic='force-dynamic';
 const ok=()=>new Response('OK',{headers:{'Cache-Control':'no-store'}});
 function equals(a:string,b:string){if(!b||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
@@ -47,12 +48,14 @@ export async function POST(request:Request){
   const boundary=await ensureInboxBoundary(instance),fresh=!!boundary&&!boundary.offline&&Number(boundary.epoch)>0&&moment>=Number(boundary.epoch)&&moment>=now-5*60_000&&moment<=now+60_000;
   if(!own)await core.setting('check:whatsappWebReceived',{provider:'zapi',instanceId:instance,at:Date.now()});
   const [cfg,incident,manualPause,holiday]=await Promise.all([core.config(),productionIncident(),core.getSetting('ceci:manualPause'),activeHoliday()]);
-  const canRun=!holiday&&fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
+  const daily=!holiday&&(await sessionPolicy()).mode==='daily';
+  const canRun=!daily&&!holiday&&fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
   let c=await core.one("SELECT * FROM conversations WHERE (phone=? OR phone=?) AND channel='whatsapp_web' ORDER BY updated DESC LIMIT 1",phone,alias||phone);
   if(c&&c.phone!==phone){await core.run('UPDATE conversations SET phone=? WHERE id=?',phone,c.id);c.phone=phone;}
   const text=typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
   const media=attachment?await rememberIncomingMedia(id,attachment):undefined;
   const archive=()=>{if(attachment?.source)waitUntil(archiveIncomingMedia(id));};
+  if(daily){await routeDailyInbound({c,phone,alias,instance,epoch:Number(boundary?.epoch||0),moment,fresh,own,fromCustomer:p.fromMe===false,text,media,audio:media?.kind==='audio'&&!!attachment?.source,messageId:id,name:String(p.chatName||(!own?p.senderName:'')||phone),photo:String(p.senderPhoto||p.photo||''),archive,defer:waitUntil});return ok();}
   const lastInteraction=c?await core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('user','assistant','agent')",c.id):null;
   const unassigned=!!c&&!c.assigned&&!c.assigned_user_id&&!c.claimed_at;
   // A fault queue is not ownership. A recovered agent can resume only on a

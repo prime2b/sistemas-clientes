@@ -141,3 +141,18 @@ const inspected=await run([['buscar_catalogo',{busca:'frontal'}],['consultar_opc
 const toolOutputs=inspected.consumed.flatMap(input=>input.filter(row=>row.type==='function_call_output').map(row=>JSON.parse(row.output)));
 assert.ok(!toolOutputs.some(row=>row.items?.some(item=>'stock' in item)),'model receives availability but never numeric inventory');assert.equal(inspected.result.products[0].stock,20,'internal stock validation is preserved');
 console.log('PASS inventory privacy: numeric stock cannot appear in Ceci prose or model tool results; availability and ordered quantities remain allowed');
+
+// Daily multi-item catalog flow: preserve all distinct requests, guard against
+// premature single-catalog handoff, and never invent prices on partial failure.
+{
+ const allRequests=[user('Frontal Itel A70\nBateria XR\nBateria Note 11 BN5D','list1'),user('Cabo USB / iPhone','list2')];
+ const queries=['Frontal Itel A70','Bateria iPhone XR','Bateria Redmi Note 11 BN5D','Cabo USB iPhone'];
+ const returned=[{productId:201,name:'BATERIA IPHONE XR DEJI',unitCents:7150,stock:12,status:'available'},{productId:202,name:'BATERIA REDMI NOTE 11 BN5D',unitCents:4990,stock:10,status:'available'},{productId:203,name:'CABO USB IPHONE',unitCents:980,stock:8,status:'available'}];
+ let step=0;const seen=[];
+ const ports={active:async()=>{},respond:async(instructions,input,tools)=>{assert.ok(tools.some(t=>t.name==='listar_catalogos_em_lote'));assert.match(instructions,/TODAS as buscas/);step++;if(step===1)return [{type:'function_call',call_id:'single',name:'listar_todas_opcoes',arguments:JSON.stringify({busca:queries[0]})}];assert.ok(input.some(x=>typeof x.output==='string'&&x.output.includes('MULTIPLE_REQUESTS_USE_BATCH')));return [{type:'function_call',call_id:'batch',name:'listar_catalogos_em_lote',arguments:JSON.stringify({buscas:queries})}];},catalog:async query=>{seen.push(query);if(query===queries[0])return {items:[],total:0,checkedAt:Date.now()};const item=returned[queries.indexOf(query)-1];return {items:[item],total:1,checkedAt:Date.now()};},search:async()=>assert.fail('unplanned search'),inspect:async()=>assert.fail('unplanned inspection'),prepare:async()=>assert.fail('unplanned quote'),restore:async()=>assert.fail('unplanned restore'),history:async()=>[]};
+ const answer=await runCeciAgent({config:{...cfg,flowMode:'catalog_handoff'},context:ctx,memory:emptyCeciMemory(),messages:allRequests,quotePresentedAt:0,ports,dailyCatalog:true});
+ assert.deepEqual(seen,queries);assert.deepEqual(answer.catalog,returned);assert.equal(answer.handoff.reason,'catalogo_listado');assert.ok(answer.nextStep.includes(queries[0]));assert.equal(answer.draft,undefined);assert.equal(step,2);
+ assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB IPHONE',true),true);assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB IPHONE'),false);assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB SAMSUNG',true),false);
+ let offeredLegacy=false;await runCeciAgent({config:{...cfg,flowMode:'catalog_handoff'},context:ctx,memory:emptyCeciMemory(),messages:[user('Oi')],quotePresentedAt:0,ports:{...ports,respond:async(_,input,tools)=>{offeredLegacy=tools.some(t=>t.name==='listar_catalogos_em_lote');return [{type:'function_call',call_id:'legacy',name:'responder_cliente',arguments:JSON.stringify({texto:'Oi! Qual peça você procura?',proximoPasso:'',contexto:context})}];}}});assert.equal(offeredLegacy,false);
+ console.log('PASS daily catalog: four distinct pieces consulted before handoff, pending item clearly marked, exact confirmed prices, safe generic cable matching, old flow unchanged');
+}

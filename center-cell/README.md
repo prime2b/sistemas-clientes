@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 104.
-- Commit de origem: `98f875b22600d35ecf86d9740fbb63d8da0df5e2`.
+- Sites: versão 105.
+- Commit de origem: `5c6ca2d6eda9febad268cca07bd1135bb1ba30a0`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Sessões diárias e retorno ao fluxo anterior
+
+A versão 105 recebe novas visitas diárias (horário de Brasília) pela Ceci, inclusive contatos recorrentes, conversas encerradas e novos pedidos após recibo reconhecido. A posse humana atual e o feriado continuam protegidos. A saudação automática conhecida é diferenciada da intervenção humana. A Ceci consulta os pedidos de múltiplas peças antes de encaminhar, conserva as pendências, evita duplicidade e permite validação limitada do modelo em caso de falha. Em Configurações → Plataforma → Fluxo de atendimento da Ceci, o administrador pode escolher Voltar ao fluxo anterior ou Ativar fluxo diário sem reconectar o WhatsApp. O histórico é preservado. A versão anterior 104 permanece no histórico de publicação.
 
 ## Modo Feriado
 

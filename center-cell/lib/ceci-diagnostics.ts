@@ -19,6 +19,8 @@ export function ceciDiagnostic(reason:string){
     CECI_AUDIO_TRANSCRIPTION:'Não foi possível transcrever o áudio. A gravação e o contexto foram mantidos para a equipe.',
     CECI_CONTEXT_PROTECTED:'Foi identificada atividade anterior ou uma nova conexão. A equipe recebeu a conversa para preservar o atendimento existente.',
     CECI_AUDIO_CONTEXT:'O áudio depende de uma conversa anterior. A equipe recebeu a transcrição para continuar com o contexto correto.',
+    CECI_DAILY_UNAVAILABLE:'A Ceci não conseguiu iniciar a resposta. Verifique as conexões e a disponibilidade do canal; a próxima mensagem poderá retomar o atendimento.',
+    CECI_DAILY_MEDIA:'O arquivo recebido exige atendimento humano. O anexo foi preservado na central.',
     CECI_AUDIO_EMPTY:'Não foi possível identificar uma fala no áudio. A equipe pode ouvir a gravação e continuar.',
     CECI_TOOL_LIMIT:'A agente chegou ao limite de etapas desta tentativa. Confira as instruções e retome o atendimento.'
   };

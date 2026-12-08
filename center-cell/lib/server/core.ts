@@ -116,11 +116,11 @@ export async function searchProducts(query:string,profile:CustomerProfile,catego
   return {total,items:rows.map(row=>{try{return {...productForQuote(JSON.parse(String(row.data)),centerCellPolicy(profile)),category:row.category,synced:row.synced};}catch{return {id:row.id,name:row.name,category:row.category,stock:JSON.parse(String(row.data)).quantidade,priceCents:null,canQuote:false,review:true,synced:row.synced};}})};
 }
 /** Exhaustive discovery in the synchronized index. Every price/stock is read separately from the live ERP. */
-async function catalogCandidates(query:string){
-  const groups=catalogSearchTerms(query);
+async function catalogCandidates(query:string,allowGeneric=false){
+  const groups=catalogSearchTerms(query,allowGeneric);
   const clauses=groups.map(group=>'('+group.map(()=>'search LIKE ?').join(' OR ')+')').join(' AND ');
   const rows=await all(`SELECT id,name FROM products WHERE ${clauses} ORDER BY name,id`,...groups.flatMap(group=>group.map(sqlLike)));
-  return rows.filter(row=>matchesCatalogRequest(query,String(row.name))).map(row=>({id:Number(row.id),name:String(row.name)}));
+  return rows.filter(row=>matchesCatalogRequest(query,String(row.name),allowGeneric)).map(row=>({id:Number(row.id),name:String(row.name)}));
 }
 export async function quote(items:{productId:number,quantity:number}[],profile:CustomerProfile,name:string,conversationId=''){const draft=await prepareQuote(await erp(),items,centerCellPolicy(profile));const id=crypto.randomUUID();await run('INSERT INTO quotes (id,name,profile,conversation_id,data,total,created) VALUES (?,?,?,?,?,?,?)',id,name,profile,conversationId,JSON.stringify(draft),draft.totalCents,Date.now());for(const line of draft.lines)await recordAddedProduct(db(),line.productId).catch(()=>{});return {id,...draft};}
 /** Read-only catalog consultation for the simulated human side; never creates an ERP order. */
@@ -185,12 +185,12 @@ export async function resetCeciOrder(id:string){
   memory.cart=[];memory.lastOptions=[];memory.currentQuoteId='';memory.pending='';memory.nextAction='';memory.updatedAt=Date.now();
   await setting('ceci:memory:'+id,memory);
 }
-export async function beginCeciSession(id:string,firstMessageId:string){
+export async function beginCeciSession(id:string,firstMessageId:string,day?:string,knownAt=0){
  const first=await one("SELECT rowid AS seq FROM messages WHERE id=? AND conversation_id=? AND role='user'",firstMessageId,id);
  if(!first)return;
  await db().batch([
   db().prepare('DELETE FROM settings WHERE key IN (?,?,?)').bind('ceci:memory:'+id,'ceci:progress:'+id,'ceci:retry:'+id),
-  db().prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('ceci:session:'+id,JSON.stringify({firstSeq:Number(first.seq),at:Date.now()}))
+  db().prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind('ceci:session:'+id,JSON.stringify({firstSeq:Number(first.seq),at:Date.now(),...(day?{day,knownAt}:{})}))
  ]);
 }
 export async function forgetCeciMemory(id:string){await run('DELETE FROM settings WHERE key IN (?,?)','ceci:memory:'+id,'ceci:progress:'+id);}
@@ -216,21 +216,22 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   if(c.channel==='whatsapp_web'){
     const firstSeq=Number((await getSetting('ceci:session:'+id))?.firstSeq||0);
     const answered=Number((await getSetting('ceci:answered:'+id))?.seq||0);
-    const lastAgent=Number((await one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 AND rowid<=?",id,target))?.seq||0);
+    const lastAgent=Number((await one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND author_id!='whatsapp-auto-greeting' AND deleted_at=0 AND rowid<=?",id,target))?.seq||0);
     const audio=await all("SELECT id,media_data FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
     if(audio.length){const {transcribeAudio}=await import('./ceci-audio');for(const message of audio){await active();await transcribeAudio(message.id,options?.signal||AbortSignal.timeout(25000));}
       // The same context guard used for the first text also applies to speech.
       const first=await one("SELECT rowid AS seq,body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid LIMIT 1",id);
-      if(Number(first?.seq)===target&&audio.length===1){const {continuationWithoutContext}=await import('./zapi-inbox');if(continuationWithoutContext(String(first?.body||'')))throw new Error('CECI_AUDIO_CONTEXT');}
+      if(!(await getSetting('ceci:session:'+id))?.day&&Number(first?.seq)===target&&audio.length===1){const {continuationWithoutContext}=await import('./zapi-inbox');if(continuationWithoutContext(String(first?.body||'')))throw new Error('CECI_AUDIO_CONTEXT');}
       if(audio.some(message=>parseMedia(message.media_data)?.openingGuard)){const {clearConversationOpening}=await import('./zapi-inbox');const fragments=await all("SELECT body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);if(!clearConversationOpening(fragments.map(m=>m.body).join(' ')))throw new Error('CECI_AUDIO_CONTEXT');}
     }
   }
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
-  const sessionStart=Number(session?.firstSeq||0);
-  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const sessionStart=Number(session?.firstSeq||0);const dailyCatalog=!!session?.day&&(await (await import('./daily-inbox')).sessionPolicy()).mode==='daily';
+  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id!='whatsapp-auto-greeting' ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
   const messages=history.reverse() as {id:string;role:string;body:string;created:number}[];
-  const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&openingGreeting(messages);
+  const {dailyGreeting}=await import('../ceci-session-policy');const newGreeting=dailyCatalog&&messages.length>0&&messages.length<=4&&messages.every(m=>m.role==='user'&&dailyGreeting(m.body));
+  const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&(openingGreeting(messages)||newGreeting);
   let clientPromise:ReturnType<typeof erp>|undefined;
   const client=()=>clientPromise??=erp(c!.channel==='whatsapp_web'?{signal:options?.signal,timeoutMs:8000}:undefined);
   // A hello does not need a remote customer lookup. For a commercial turn,
@@ -254,9 +255,9 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     const valid=c.channel==='test'||await one("SELECT id FROM quotes WHERE id=? AND conversation_id=? AND deleted_at=0 AND superseded_by=''",memory.currentQuoteId,id);
     if(presented&&valid)quotePresentedAt=Number(presented.created);else memory.currentQuoteId='';
   }
-  const introduced=memory.introduced||!!await one("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','agent') AND deleted_at=0 LIMIT 1",id);
+  const introduced=memory.introduced||!!await one("SELECT id FROM messages WHERE conversation_id=? AND rowid>=? AND role IN ('assistant','agent') AND deleted_at=0 AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id!='whatsapp-auto-greeting' LIMIT 1",id,session?.day?sessionStart:0);
   const listCatalog=async(query:string)=>{
-    const candidates=await catalogCandidates(query);
+    const candidates=await catalogCandidates(query,dailyCatalog);
     const service=await client();
     const items:CatalogItem[]=[];
     let checkedAt=Date.now();
@@ -267,7 +268,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
           const found=await service.product(candidate.id);
           if(!found||Date.now()-found.checkedAt>60_000||found.checkedAt>Date.now())return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
           const product=productForQuote(found.item,centerCellPolicy('lojista'));
-          if(product.id!==candidate.id||!matchesCatalogRequest(query,product.name))return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
+          if(product.id!==candidate.id||!matchesCatalogRequest(query,product.name,dailyCatalog))return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
           checkedAt=Math.min(checkedAt,found.checkedAt);
           return {productId:product.id,name:product.name,stock:product.stock,unitCents:product.priceCents,
             status:product.canQuote?'available' as const:product.eligible?'unconfirmed' as const:'unavailable' as const};
@@ -284,7 +285,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   const lastUser=messages.filter(m=>m.role==='user').at(-1);
   const lastAnswer=lastUser?messages.slice(0,messages.indexOf(lastUser)).filter(m=>m.role!=='user').at(-1)?.body||'':'';
   const confirming=!!lastUser&&!!memory.currentQuoteId&&quotePresentedAt>0&&lastUser.created>=quotePresentedAt&&confirmsPurchase(lastUser.body,lastAnswer,memory.cart);
-  const suggested=checkpoint||confirming||profile!=='lojista'?'':initialCatalogQuery(messages,cfg.flowMode==='catalog_handoff');
+  const {multipleCatalogRequests}=await import('./ceci-catalog');const suggested=checkpoint||confirming||profile!=='lojista'||dailyCatalog&&multipleCatalogRequests(messages)?'':initialCatalogQuery(messages,cfg.flowMode==='catalog_handoff');
   const initialCatalog=suggested?await listCatalog(suggested).then(found=>found.total?{query:suggested,...found}:undefined).catch(()=>undefined):undefined;
   const lookups=checkpoint||initialCatalog||confirming?[]:await Promise.allSettled(initialProductQueries(messages).map(async busca=>{const found=await searchProducts(busca,c!.profile);return {busca,items:found.items.slice(0,12).map(p=>({id:Number(p.id),name:String(p.name)})),count:found.total};}));
   for(const lookup of lookups)if(lookup.status==='fulfilled')await audit('search',{query:lookup.value.busca,items:lookup.value.items,total:lookup.value.count});
@@ -292,7 +293,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   const compact=testPolicy?compactAgentHistory(messages):null;
   const contextSaved=compact?Math.max(0,new TextEncoder().encode(JSON.stringify(messages.map(m=>({id:m.id,role:m.role,body:m.body,created:m.created})))).length-new TextEncoder().encode(JSON.stringify(compact.messages.map(m=>({id:m.id,role:m.role,body:m.body,created:m.created})))).length):0;
   await active();
-  const result=await runCeciAgent({checkpoint,initialCandidates,initialCatalog,representedProducts:compact?.represented,config:cfg,context:{profile,customerStatus:identity.status,customerName:'name' in identity?String(identity.name||''):'',introduced},memory,messages:compact?.messages||messages,quotePresentedAt,ports:{
+  const result=await runCeciAgent({checkpoint,initialCandidates,initialCatalog,dailyCatalog,representedProducts:compact?.represented,config:cfg,context:{profile,customerStatus:identity.status,customerName:'name' in identity?String(identity.name||''):'',introduced},memory,messages:compact?.messages||messages,quotePresentedAt,ports:{
     active,
     checkpoint:async value=>{await active();await setting('ceci:progress:'+id,{target,deletedCount,signature,at:Date.now(),value});},
     respond:async(instructions,input,tools)=>{
@@ -364,7 +365,7 @@ export async function publishCeciReply(id:string,reply:CeciReply){
     if(c.channel==='whatsapp_web'){
       const {connection,instanceId}=await import('./zapi');if(!(await connection())?.connected)throw new Error('CECI_STOPPED');
       const guard=await getSetting('ceci:routeGuard:'+id),latest=await latestCeciInbound(id);
-      if(guard?.messageId===latest?.id){const {inboxBoundary,protectedContact}=await import('./zapi-inbox');const instance=await instanceId(),boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||boundary.epoch!==guard.epoch||await protectedContact(instance,Array.isArray(guard.phones)?guard.phones:[c.phone],id,{knownAt:Number(guard.knownAt||0)}))throw new Error('CECI_CONTEXT_PROTECTED');}
+      if(guard?.messageId===latest?.id){const {inboxBoundary,protectedContact}=await import('./zapi-inbox');const instance=await instanceId(),boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||boundary.epoch!==guard.epoch||await protectedContact(instance,Array.isArray(guard.phones)?guard.phones:[c.phone],id,{knownAt:Number(guard.knownAt||0),dailyDay:typeof guard.dailyDay==='string'?guard.dailyDay:undefined}))throw new Error('CECI_CONTEXT_PROTECTED');}
     }
     if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
   };

@@ -16,20 +16,21 @@ function modelsIn(value:string){
 }
 
 /** Exact model matching matters: an iPhone 12 Pro alone is not an iPhone 12 item. */
-export function matchesCatalogRequest(query:string,name:string){
+function genericAccessory(query:string){return /\b(?:cabo|cabos|carregador|adaptador|kit|chave)\b/i.test(query)&&/\b(?:usb|iphone|type[- ]?c|tipo[- ]?c|lightning|precis[aã]o)\b/i.test(query)&&modelsIn(query).length===0;}
+export function matchesCatalogRequest(query:string,name:string,allowGeneric=false){
   const plan=productSearchPlan(normalizeQuery(query));
   if(plan.tokens.length<2||productSearchScore(name,'',plan).matchedGroups!==plan.groups.length)return false;
   const requested=modelsIn(query);
-  if(requested.length!==1)return false;
+  if(requested.length!==1)return allowGeneric&&genericAccessory(query);
   if(!modelsIn(name).includes(requested[0]))return false;
   const network=(value:string)=>/\b(?:4g|5g)\b/i.exec(value)?.[0].toLowerCase()||'';
   if(network(query)&&network(name)&&network(query)!==network(name))return false;
   return true;
 }
 
-export function catalogSearchTerms(query:string){
+export function catalogSearchTerms(query:string,allowGeneric=false){
   const plan=productSearchPlan(normalizeQuery(query));
-  if(plan.tokens.length<2||modelsIn(query).length!==1)throw new Error('SPECIFIC_MODEL_REQUIRED');
+  if(plan.tokens.length<2||modelsIn(query).length!==1&&!(allowGeneric&&genericAccessory(query)))throw new Error('SPECIFIC_MODEL_REQUIRED');
   return plan.groups;
 }
 
@@ -57,4 +58,11 @@ export function initialCatalogQuery(messages:DialogueMessage[],shortFlow=false){
   const model=apple?`iPhone ${apple[1]}${apple[2]?' '+apple[2]:''}`:classifyProduct(recent).models.length===1?classifyProduct(recent).models[0].name:'';
   if(!model||modelsIn(recent).length!==1)return '';
   return `${normalizeQuery(piece)} ${model}`;
+}
+
+/** Detect a customer's distinct pending items without guessing device aliases. */
+export function multipleCatalogRequests(messages:DialogueMessage[]){
+ const lastAnswer=messages.findLastIndex(m=>m.role!=='user');const pending=messages.slice(lastAnswer+1).filter(m=>m.role==='user').map(m=>m.body).join('\n');
+ const parts=pending.split(/[\n;]|\s+e\s+(?=(?:tela|frontal|bateria|cabo|flex|conector|camera|tampa|kit)\b)/i).filter(s=>/\b(?:telas?|frontais?|displays?|baterias?|cabos?|flex|conectores?|cameras?|tampas?|kits?|chaves?)\b/i.test(s));
+ return parts.length>1||modelsIn(pending).length>1;
 }

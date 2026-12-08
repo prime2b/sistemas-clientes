@@ -8,6 +8,7 @@ const contextSchema=object({
 });
 const reasonSchema={type:'string',enum:['compra_confirmada','reparo_ou_diagnostico','orcamento_de_servico','garantia','troca_ou_devolucao','reclamacao','risco_de_peca_errada','excecao_comercial','pagamento_ou_entrega','cliente_solicitou','informacao_nao_confirmada','outro']};
 const tool=(name:string,description:string,properties:Record<string,unknown>)=>({type:'function',name,description,strict:true,parameters:object(properties)});
+export const dailyCatalogTool=tool('listar_catalogos_em_lote','Consulta todas as variantes com preço confirmado para cada solicitação distinta de uma lista. Separe peça/modelo ou acessório por busca; inclua todos os pedidos do cliente. Não misture modelos nem invente esclarecimentos.',{buscas:{type:'array',minItems:2,maxItems:8,items:{type:'string'}}});
 export const assistantTools=[
   tool('listar_todas_opcoes','Busca TODOS os SKUs da peça e do modelo específicos no catálogo sincronizado e confere cada um no sistema atual. Use para pedido de valor/opções de produto como "quero tela de iPhone 12"; informe uma busca objetiva "tela iPhone 12", sem palavras como preço ou quero. Os cards exibem todas as variantes, incluindo indisponíveis sem valor confirmado.',{busca:{type:'string'}}),
   tool('buscar_catalogos','Localiza produtos de vários modelos em UMA chamada, com buscas independentes em paralelo. Use sempre que o cliente listar modelos, por exemplo baterias iPhone 12, 13 e 15. Não misture variantes nem prometa estoque.',{buscas:{type:'array',minItems:1,maxItems:6,items:{type:'string'}}}),

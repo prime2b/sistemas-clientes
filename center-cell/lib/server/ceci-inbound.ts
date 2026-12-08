@@ -54,12 +54,12 @@ export async function claimCeci(conversationId:string,leaseMs=28_000){
   return result.meta.changes?runId:null;
 }
 
-export async function processCeci(conversationId:string,options?:{foreground?:boolean}){
-  const budget=options?.foreground?foregroundBudgetMs:backgroundBudgetMs;
+export async function processCeci(conversationId:string,options?:{foreground?:boolean;budgetMs?:number}){
+  const budget=options?.budgetMs??(options?.foreground?foregroundBudgetMs:backgroundBudgetMs);
   const current=await core.one('SELECT channel,status FROM conversations WHERE id=?',conversationId);
   const simulation=current?.channel==='test';
   if(!simulation&&await activeHoliday()){const inbound=await core.latestCeciInbound(conversationId);await markHolidayObserved(conversationId,Number(inbound?.seq||0));return false;}
-  let generationAt=0,generationMs=0,inboundAt=0;
+  let generationAt=0,generationMs=0,inboundAt=0,publishing=false;
   return drainCeci<core.CeciReply>({
     now:Date.now,wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
     claim:()=>claimCeci(conversationId,budget+2000),
@@ -67,14 +67,14 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
     pending:async()=>Number((await core.latestCeciInbound(conversationId))?.seq||0),
     answered:async()=>Number((await core.getSetting('ceci:answered:'+conversationId))?.seq||0),
     generate:async(target,signal)=>{
-      const cfg=await core.config();
+      publishing=false;const cfg=await core.config();
       if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!cfg.enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       generationAt=Date.now();inboundAt=Number((await core.latestCeciInbound(conversationId))?.created||generationAt);
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'processing',at:generationAt});
       const reply=await core.chatReply(conversationId,{target,signal});generationMs=Date.now()-generationAt;return reply;
     },
     publish:async reply=>{
-      if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,reply.target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
+      publishing=true;if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,reply.target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       await core.publishCeciReply(conversationId,reply);
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'answered',at:Date.now(),queueMs:Math.max(0,generationAt-inboundAt),generationMs,deliveryMs:Math.max(0,Date.now()-generationAt-generationMs),durationMs:Math.max(0,Date.now()-inboundAt)});
     },
@@ -96,7 +96,7 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
         const progress=await core.getSetting('ceci:progress:'+conversationId);
         if(progress?.target===target&&progress?.value?.memory)await core.setting('ceci:memory:'+conversationId,progress.value.memory);
         const moved=await core.run("UPDATE conversations SET status='human',updated=? WHERE id=? AND status='bot'",Date.now(),conversationId);
-        if(moved.meta.changes)await core.addMessage(conversationId,'note','Encaminhamento para a equipe: '+ceciDiagnostic(reason),'saved','ceci-failure-'+conversationId+'-'+target);
+        if(moved.meta.changes){await core.addMessage(conversationId,'note','Encaminhamento para a equipe: '+ceciDiagnostic(reason),'saved','ceci-failure-'+conversationId+'-'+target);if(!publishing&&c.channel==='whatsapp_web'&&reason!=='CECI_CONTEXT_PROTECTED'){const {sendDailyFallback}=await import('./daily-inbox');await sendDailyFallback(conversationId,target,reason);}}
       }
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'retryable',reason,at:Date.now()});
     }

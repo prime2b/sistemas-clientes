@@ -16,14 +16,14 @@ export async function blockProduction(reason:string){
  await core.setting(key,{active:true,reason,at:Date.now()});return true;
 }
 /** Explicit administrator test, with no customer data or WhatsApp sends. */
-export async function verifyProductionModel(cfg:Record<string,any>){
+export async function verifyProductionModel(cfg:Record<string,any>,options?:{timeoutMs?:number}){
  const at=Date.now(),credential=await core.secret('OPENAI_API_KEY');
  if(!credential)return {ok:false,at,message:'Configure a chave da OpenAI.'};
  const lease='ceci:productionProbe',owner=crypto.randomUUID();
  const lock=await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE COALESCE(CAST(json_extract(settings.value,'$.expires') AS INTEGER),0)<?",lease,JSON.stringify({owner,expires:at+35000}),at);
  if(!lock.meta.changes)return {ok:false,at,message:'Já existe uma verificação da IA em andamento.'};
  try{
-  const data=await requestCeciModel({key:credential,payload:{model:cfg.model,store:false,reasoning:{effort:'low'},max_output_tokens:128,input:'Responda somente OK.'},signal:AbortSignal.timeout(25000)});
+  const data=await requestCeciModel({key:credential,payload:{model:cfg.model,store:false,reasoning:{effort:'low'},max_output_tokens:128,input:'Responda somente OK.'},signal:AbortSignal.timeout(options?.timeoutMs||25000)});
   if(data.status!=='completed'||!Array.isArray(data.output)||!data.output.some((o:Record<string,any>)=>o.type==='message'&&o.content?.some((part:Record<string,any>)=>part.type==='output_text'&&typeof part.text==='string'&&part.text.trim())))throw new Error('CECI_MODEL_TEMPORARY');
   if(credential!==await core.secret('OPENAI_API_KEY')||cfg.model!==(await core.config()).model)return {ok:false,at,message:'A configuração mudou durante o teste. Verifique novamente.'};
   // Do not clear a newer concurrent refusal. A successful response is stronger than GET /models.

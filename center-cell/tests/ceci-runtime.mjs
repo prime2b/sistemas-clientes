@@ -42,6 +42,7 @@ globalThis.fetch=async (input,init)=>{
  throw new Error('Unexpected request: '+url.origin+url.pathname);
 };
 const core=await import('../lib/server/core.ts');
+await core.setting('ceci:sessionPolicy',{mode:'legacy',updatedAt:Date.now()});
 await core.setting('holiday:window',{id:'test-normal-operation',enabled:false,startsAt:0,endsAt:1,message:'Fixture'});
 await core.setting('config',{...core.defaults,flowMode:'quote',sharedInbox:false,enabled:true,greeting:'FIXED_GREETING_MUST_NOT_BE_SENT',instructions:'TOM CONFIGURADO DE TESTE'});
 await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});

@@ -2,6 +2,7 @@ import * as core from './core';
 import * as zapi from './zapi';
 import {CECI_SESSION_IDLE_MS,openingGreeting} from './ceci-policy';
 import {ceciDiagnostic} from '../ceci-diagnostics';
+import {businessDay} from '../ceci-session-policy';
 const boundaryKey='zapi:inboxBoundary';
 export function messageMoment(value:unknown){const n=Number(value);return Number.isFinite(n)&&n>0?(n<1e12?n*1000:n):0;}
 export function contactKey(value:unknown){const raw=String(value||'').replace(/@s\.whatsapp\.net$/,'');return /^\d{10,15}$/.test(raw)?raw:/^\d{8,25}@lid$/.test(raw)?'lid:'+raw.slice(0,-4):'';}
@@ -104,12 +105,12 @@ export async function protectObservedHumanContact(instance:string,phones:string[
  const boundary=await inboxBoundary(instance);if(!boundary||boundary.offline)return;
  for(const phone of new Set(phones.filter(Boolean)))await core.run("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE COALESCE(CAST(json_extract(settings.value,'$.at') AS INTEGER),0)<=?",'zapi:protected:'+instance+':'+phone,JSON.stringify({epoch:boundary.epoch,at:moment,source:'human'}),moment);
 }
-export async function protectedContact(instance:string,phones:string[],conversationId?:string,options?:{resetAt?:number;knownAt?:number}){
+export async function protectedContact(instance:string,phones:string[],conversationId?:string,options?:{resetAt?:number;knownAt?:number;dailyDay?:string}){
  const boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||!Number(boundary.epoch))return true;
  const resetAt=options?.resetAt??await contactResetAt(instance,phones);const knownAt=Number(options?.knownAt||0);
  const released=conversationId?await core.getSetting('zapi:released:'+conversationId):null;
  if(released?.epoch===boundary.epoch)return false;
- for(const phone of new Set(phones.filter(Boolean))){const saved=await core.getSetting('zapi:protected:'+instance+':'+phone);if(saved&&Number(saved.at||0)>Math.max(resetAt,knownAt)&&Date.now()-Number(saved.at||0)<CECI_SESSION_IDLE_MS)return true;}
+ for(const phone of new Set(phones.filter(Boolean))){const saved=await core.getSetting('zapi:protected:'+instance+':'+phone);if(saved&&Number(saved.at||0)>Math.max(resetAt,knownAt)&&(options?.dailyDay?saved.source==='human'&&businessDay(Number(saved.at))===options.dailyDay:Date.now()-Number(saved.at||0)<CECI_SESSION_IDLE_MS))return true;}
  return false;
 }
 export async function releaseContact(conversationId:string){const instance=await zapi.instanceId(),boundary=await inboxBoundary(instance);if(boundary&&!boundary.offline&&Number(boundary.epoch))await core.setting('zapi:released:'+conversationId,{epoch:boundary.epoch});}
