@@ -42,6 +42,7 @@ globalThis.fetch=async (input,init)=>{
  throw new Error('Unexpected request: '+url.origin+url.pathname);
 };
 const core=await import('../lib/server/core.ts');
+await core.setting('holiday:window',{id:'test-normal-operation',enabled:false,startsAt:0,endsAt:1,message:'Fixture'});
 await core.setting('config',{...core.defaults,flowMode:'quote',sharedInbox:false,enabled:true,greeting:'FIXED_GREETING_MUST_NOT_BE_SENT',instructions:'TOM CONFIGURADO DE TESTE'});
 await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});
 const id=crypto.randomUUID();
@@ -181,6 +182,7 @@ const zapi=await import('../lib/server/zapi.ts');await zapi.setup();
 const cfg=await core.config();cfg.enabled=false;
 await core.setting('config',cfg);
 await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',connected:true});await core.setting('zapi:inboxBoundary',{instance:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',epoch:Date.now(),ready:true});
+const policy=await import('../lib/server/ceci-policy.ts');await core.setting(policy.CECI_ACTIVATION_POLICY_KEY,{revision:policy.CECI_ACTIVATION_POLICY,at:Date.now()});
 await core.setting('ceci:manualPause',true);
 assert.equal(await inbound.activateCeciForInbound(cfg),false);
 await core.setting('ceci:manualPause',false);

@@ -36,6 +36,7 @@ export async function verifyProductionModel(cfg:Record<string,any>){
 
 /** Recover the previous version's failed conversations without replaying them. */
 export async function reconcileFailedProductionConversations(){
+ const {activeHoliday}=await import('./holiday');if(await activeHoliday())return;
  const incident=await productionIncident(),now=Date.now();
  const rows=incident?await core.all("SELECT c.id FROM conversations c JOIN settings s ON s.key='ceci:retry:'||c.id WHERE c.channel='whatsapp_web' AND c.status='bot' LIMIT 100"):[];
  for(const row of rows){

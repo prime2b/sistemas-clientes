@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 103.
-- Commit de origem: `6a2b1525590c13ff6b4e9bb64e424f6f217de7e5`.
+- Sites: versão 104.
+- Commit de origem: `98f875b22600d35ecf86d9740fbb63d8da0df5e2`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Modo Feriado
+
+A versão 104 implementa fechamento programado, com aviso determinístico pelo WhatsApp uma vez por contato, sem usar OpenAI ou consultar cotações. O período excepcional aprovado termina em 09/12/2026 às 08h, horário de Brasília. O retorno é avaliado pelo relógio do servidor, sem cron ou alteração de credenciais. Configurações → Plataforma permite agendar, editar ou encerrar o modo; a atribuição e os históricos são preservados. Testes de rotas reproduzem duplicidade, LID, intervenção humana, indisponibilidade da IA e expiração automática.
 
 ## Retomada de conversas após recuperação da IA
 

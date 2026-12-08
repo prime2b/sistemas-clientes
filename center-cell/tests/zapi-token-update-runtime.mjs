@@ -45,6 +45,7 @@ await core.run("INSERT INTO app_users(id,role,username,email,display_name,passwo
 const session=await auth.createSession('fixture-owner'),headers={cookie:'__Host-cc_session='+session,'Content-Type':'application/json',origin:'https://fixture.test'};
 const post=(value,extra={})=>manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:{...headers,...extra},body:JSON.stringify({action:'secret',key:'ZAPI_CLIENT_TOKEN',value})}));
 await core.run("INSERT INTO products(id,name,search,category,data,synced) VALUES(1,'BATERIA FIXTURE','bateria fixture','Peças','{}',?)",Date.now());
+await core.setting('holiday:window',{id:'test-normal-operation',enabled:false,startsAt:0,endsAt:1,message:'Fixture'});
 await core.setting('config',{...core.defaults,enabled:true,whatsappMode:'web'});await core.setting('ceci:manualPause',false);await core.setting('zapi:startOnConnect',{instanceId:instance,pending:false});
 await core.setting('check:whatsappWeb',{provider:'zapi',instanceId:instance,connected:true,state:'connected',at:Date.now()});
 const received={provider:'zapi',instanceId:instance,at:Date.now()-30000};await core.setting('check:whatsappWebReceived',received);

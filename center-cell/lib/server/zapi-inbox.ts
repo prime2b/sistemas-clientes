@@ -132,9 +132,9 @@ export async function classifyCeciHold(c:Record<string,any>|null,epoch:number):P
  let assistant=0,context=false,technical=false,technicalSeq=0,verifiedFailure=false,wasBot=false;
  for(const row of rows){
   if(row.role==='agent')return humanHold;
-  if(row.role==='assistant'){assistant=Number(row.seq);continue;}
+  if(row.role==='assistant'){if(!String(row.id).startsWith('holiday-notice-'))assistant=Number(row.seq);continue;}
   const noteId=String(row.id),body=String(row.body);
-  if(noteId==='zapi-pause-'+id)continue;
+  if(noteId==='zapi-pause-'+id||noteId.startsWith('holiday-uncertain-'))continue;
   if(noteId.startsWith('zapi-context-'+id+'-')||noteId.startsWith('zapi-human-'+id+'-')&&body==='Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.'){context=true;continue;}
   const failurePrefix='ceci-failure-'+id+'-';
   if(noteId.startsWith(failurePrefix)&&failureNotes.has(body)){

@@ -38,7 +38,7 @@ export async function sharedGet(request:Request,user:AppUser){
  if([...u.searchParams.keys()].length)return json({error:'Área restrita à administração.'},403);
  const {reconcileConnectedCeci}=await import('./ceci-activation'),{waitUntil}=await import('cloudflare:workers');const liveCfg=await reconcileConnectedCeci(waitUntil);
  const conversations=await listSharedConversations(user),team=await core.all("SELECT id,display_name AS name,avatar,slot,presence FROM app_users WHERE active=1 AND role='attendant' ORDER BY slot");
- return json({config:{name:liveCfg.name,team:liveCfg.team,enabled:liveCfg.enabled,sharedInbox:true,flowMode:liveCfg.flowMode,whatsappMode:liveCfg.whatsappMode},viewer:{id:user.id,name:user.displayName},conversations,quotes:[],catalog:{count:0},categories:[],navigation:{teamAvailable:team,conversationsWaiting:conversations.filter(c=>c.status==='human'&&!c.archived_at).length},whatsappReady:!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected)});
+ const {currentHoliday}=await import('./holiday');return json({holiday:await currentHoliday(),config:{name:liveCfg.name,team:liveCfg.team,enabled:liveCfg.enabled,sharedInbox:true,flowMode:liveCfg.flowMode,whatsappMode:liveCfg.whatsappMode},viewer:{id:user.id,name:user.displayName},conversations,quotes:[],catalog:{count:0},categories:[],navigation:{teamAvailable:team,conversationsWaiting:conversations.filter(c=>c.status==='human'&&!c.archived_at).length},whatsappReady:!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected)});
 }
 export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<Response|null>{
  if(!sharedActions.has(raw.action))return null;

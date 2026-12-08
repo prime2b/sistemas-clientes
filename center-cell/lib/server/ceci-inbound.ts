@@ -6,6 +6,7 @@ import {ceciAutomationReadiness,adoptConnectedActivationPolicy} from './ceci-act
 import {ensureInboxBoundary} from './zapi-inbox';
 import {productionIncident,blockProduction} from './ceci-production-health';
 import {ceciDiagnostic} from '../ceci-diagnostics';
+import {activeHoliday,markHolidayObserved} from './holiday';
 
 const backgroundBudgetMs=26_000;
 const foregroundBudgetMs=60_000;
@@ -57,6 +58,7 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
   const budget=options?.foreground?foregroundBudgetMs:backgroundBudgetMs;
   const current=await core.one('SELECT channel,status FROM conversations WHERE id=?',conversationId);
   const simulation=current?.channel==='test';
+  if(!simulation&&await activeHoliday()){const inbound=await core.latestCeciInbound(conversationId);await markHolidayObserved(conversationId,Number(inbound?.seq||0));return false;}
   let generationAt=0,generationMs=0,inboundAt=0;
   return drainCeci<core.CeciReply>({
     now:Date.now,wait:ms=>new Promise(resolve=>setTimeout(resolve,ms)),
@@ -66,17 +68,18 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
     answered:async()=>Number((await core.getSetting('ceci:answered:'+conversationId))?.seq||0),
     generate:async(target,signal)=>{
       const cfg=await core.config();
-      if(!simulation){const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!cfg.enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
+      if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!cfg.enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       generationAt=Date.now();inboundAt=Number((await core.latestCeciInbound(conversationId))?.created||generationAt);
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'processing',at:generationAt});
       const reply=await core.chatReply(conversationId,{target,signal});generationMs=Date.now()-generationAt;return reply;
     },
     publish:async reply=>{
-      if(!simulation){const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
+      if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,reply.target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       await core.publishCeciReply(conversationId,reply);
       await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'answered',at:Date.now(),queueMs:Math.max(0,generationAt-inboundAt),generationMs,deliveryMs:Math.max(0,Date.now()-generationAt-generationMs),durationMs:Math.max(0,Date.now()-inboundAt)});
     },
     fail:async(error,target)=>{
+      if(!simulation&&await activeHoliday()){await markHolidayObserved(conversationId,target);return;}
       const reason=error instanceof Error?error.message==='CECI_TIMEOUT'?'timeout':error.message:'unknown';
       console.warn('ceci_reply_failed',reason);
       if(!simulation&&!await productionIncident())await blockProduction(reason);

@@ -8,6 +8,7 @@ import {productionIncident} from '../../../../lib/server/ceci-production-health'
 import {inboundMedia,rememberIncomingMedia,archiveIncomingMedia} from '../../../../lib/server/chat-media';
 import {mediaBody,parseMedia} from '../../../../lib/chat-media';
 import {shouldRestartWithCeci} from '../../../../lib/server/ceci-policy';
+import {activeHoliday,markHolidayObserved,sendHolidayNotice} from '../../../../lib/server/holiday';
 export const dynamic='force-dynamic';
 const ok=()=>new Response('OK',{headers:{'Cache-Control':'no-store'}});
 function equals(a:string,b:string){if(!b||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
@@ -45,8 +46,8 @@ export async function POST(request:Request){
   if(existing){if(attachment&&!existing.deleted_at){const current=parseMedia(existing.media_data);if(!current||current.state!=='ready'&&attachment.source){const media=await rememberIncomingMedia(id,attachment);await core.run('UPDATE messages SET media_data=? WHERE id=? AND deleted_at=0',JSON.stringify(media),id);if(attachment.source)waitUntil(archiveIncomingMedia(id));}}return ok();}
   const boundary=await ensureInboxBoundary(instance),fresh=!!boundary&&!boundary.offline&&Number(boundary.epoch)>0&&moment>=Number(boundary.epoch)&&moment>=now-5*60_000&&moment<=now+60_000;
   if(!own)await core.setting('check:whatsappWebReceived',{provider:'zapi',instanceId:instance,at:Date.now()});
-  const [cfg,incident,manualPause]=await Promise.all([core.config(),productionIncident(),core.getSetting('ceci:manualPause')]);
-  const canRun=fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
+  const [cfg,incident,manualPause,holiday]=await Promise.all([core.config(),productionIncident(),core.getSetting('ceci:manualPause'),activeHoliday()]);
+  const canRun=!holiday&&fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
   let c=await core.one("SELECT * FROM conversations WHERE (phone=? OR phone=?) AND channel='whatsapp_web' ORDER BY updated DESC LIMIT 1",phone,alias||phone);
   if(c&&c.phone!==phone){await core.run('UPDATE conversations SET phone=? WHERE id=?',phone,c.id);c.phone=phone;}
   const text=typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
@@ -72,14 +73,28 @@ export async function POST(request:Request){
   const late=!!c&&(!fresh||!!moment&&moment<Number(lastInteraction?.at||0)-60000);
   if(late){if(own&&moment&&moment<=now+60_000&&now-moment<24*60*60_000){const [lastReply,released]=await Promise.all([core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('assistant','agent')",c!.id),core.getSetting('zapi:released:'+c!.id)]);if(moment>=Number(lastReply?.at||0)&&released?.epoch!==boundary?.epoch){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?) WHERE id=? AND status='bot'",moment,c!.id);}}await core.addMessage(c!.id,'note','Mensagem anterior do WhatsApp ('+(own?'equipe':'cliente')+'): '+(media?mediaBody(media):text||'[Mídia]'),'saved',id,undefined,undefined,undefined,media);archive();return ok();}
   const eligible=canRun&&(audio||!!text&&!media)&&!protectedChat;
+  const holidayNewBot=!!holiday&&fresh&&p.fromMe===false&&(audio||!!text&&!media)&&!protectedChat;
+  const isNew=!c;
   if(audio&&media&&openingRequired)media.openingGuard=true;
-  if(!c){const cid=crypto.randomUUID();await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||(!own?p.senderName:'')||phone).slice(0,100),phone,'whatsapp_web',eligible?'bot':'human',Date.now());c=await core.one('SELECT * FROM conversations WHERE id=?',cid);}
+  if(!c){const cid=crypto.randomUUID();await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||(!own?p.senderName:'')||phone).slice(0,100),phone,'whatsapp_web',eligible||holidayNewBot?'bot':'human',Date.now());c=await core.one('SELECT * FROM conversations WHERE id=?',cid);}
   const cid=String(c!.id);
   if(own){
    // External human replies are visible in the shared panel and take ownership.
    // The API's own sends are filtered above; missing fromApi is conservative.
    await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?),archived_at=0 WHERE id=?",Date.now(),cid);
    await core.addMessage(cid,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',id,undefined,{id:'',name:'Equipe · WhatsApp'},undefined,media);archive();return ok();
+  }
+  if(holiday){
+   // Notice is independent of AI credit/catalog health, but never changes
+   // the owner/status of an existing conversation or replays old callbacks.
+   await core.run('UPDATE conversations SET last_inbound=?,archived_at=0 WHERE id=?',Date.now(),cid);
+   await core.addMessage(cid,'user',media?mediaBody(media):text||'[Mídia recebida.]','received',id,undefined,undefined,undefined,media);archive();
+   if(isNew&&!holidayNewBot&&protectedChat)await core.addMessage(cid,'note','Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.','saved','zapi-human-'+cid+'-'+String(boundary?.epoch||0));
+   if(isNew&&!holidayNewBot&&!protectedChat&&media&&!audio)await core.addMessage(cid,'note','Mídia recebida; necessário atendimento humano.','saved','zapi-human-'+cid+'-media');
+   if(c!.status==='bot'){const inbound=await core.one('SELECT rowid AS seq FROM messages WHERE id=?',id);await markHolidayObserved(cid,Number(inbound?.seq||0));}
+   const photo=String(p.senderPhoto||p.photo||'');try{const url=new URL(photo);if(url.protocol==='https:'&&/(^|\.)(whatsapp\.net|fbcdn\.net|z-api\.io)$/.test(url.hostname))await core.setting('chatAvatar:'+cid,{url:url.href,at:Date.now()});}catch{}
+   if(fresh&&p.fromMe===false&&moment>=holiday.startsAt&&(text||attachment))waitUntil(sendHolidayNotice(holiday,cid,instance,[phone,alias],id));
+   return ok();
   }
   const replied=c!.status==='human'&&!c!.assigned?!!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 LIMIT 1",cid):false;
   const restart=eligible&&(untouched||technical||recoverable&&(opening||audio)||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));

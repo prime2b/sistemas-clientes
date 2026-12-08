@@ -1,6 +1,6 @@
 {
-  "version": 103,
-  "sourceCommit": "6a2b1525590c13ff6b4e9bb64e424f6f217de7e5",
-  "release": "Retomada de conversas após recuperação da IA",
-  "date": "2026-12-07"
+  "version": 104,
+  "sourceCommit": "98f875b22600d35ecf86d9740fbb63d8da0df5e2",
+  "release": "Modo Feriado com retorno automático programado",
+  "date": "2026-12-08"
 }

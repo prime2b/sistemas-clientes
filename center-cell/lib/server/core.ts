@@ -228,7 +228,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
   const sessionStart=Number(session?.firstSeq||0);
-  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
   const messages=history.reverse() as {id:string;role:string;body:string;created:number}[];
   const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&openingGreeting(messages);
   let clientPromise:ReturnType<typeof erp>|undefined;
@@ -357,6 +357,7 @@ export async function publishCeciReply(id:string,reply:CeciReply){
   }
   const verifySend=async()=>{
     if(simulation)return;
+    const {activeHoliday,markHolidayObserved}=await import('./holiday');if(await activeHoliday()){await markHolidayObserved(id,reply.target);throw new Error('CECI_STOPPED');}
     const cfg=await config(),{productionIncident}=await import('./ceci-production-health');
     const incident=await productionIncident();if(incident)throw new Error(incident.reason);
     if(!cfg.enabled||await getSetting('ceci:manualPause')||(await one('SELECT status FROM conversations WHERE id=?',id))?.status!=='bot')throw new Error('CECI_STOPPED');

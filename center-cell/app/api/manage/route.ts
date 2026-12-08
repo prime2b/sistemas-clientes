@@ -17,6 +17,7 @@ import * as zapi from '../../../lib/server/zapi';
 import {catalogMeta,queryCatalog,catalogPrices,enrichCatalogBatch,recordCatalogActivity,recordAddedProduct} from '../../../lib/server/catalog';
 import {quoteMessage} from '../../../lib/chat-cards';
 import {prepareQuote,centerCellPolicy} from '../../../lib/erp/quote';
+import {currentHoliday,saveHoliday} from '../../../lib/server/holiday';
 
 export const dynamic='force-dynamic';
 const profile=z.enum(['lojista','consumidor_final','nao_identificado']);
@@ -24,6 +25,7 @@ const quoteItems=z.array(z.object({productId:z.number().int().positive(),quantit
 const configSchema=z.object({flowMode:z.enum(['catalog_handoff','quote']).default('catalog_handoff'),sharedInbox:z.boolean().default(true),handoffAssignment:z.enum(['manual','automatic']).default('manual'),catalogPricing:z.enum(['lojista','identified']).default('lojista'),name:z.string().min(1).max(80),greeting:z.string().min(1).max(800),instructions:z.string().max(6000),handoff:z.string().min(1).max(800),enabled:z.boolean(),model:z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/),whatsappMode:z.enum(['web','cloud']).default('web'),phoneId:z.string().regex(/^\d{0,40}$/),graphVersion:z.string().regex(/^v\d+\.\d+$/),team:z.array(z.string().trim().min(1).max(60)).length(3).refine(items=>new Set(items.map(item=>item.toLocaleLowerCase('pt-BR'))).size===3),hours:z.string().max(300)});
 const actions=z.discriminatedUnion('action',[
   z.object({action:z.literal('config'),config:configSchema,automationIntent:z.boolean().optional()}),
+  z.object({action:z.literal('holiday'),enabled:z.boolean(),startsAt:z.number().int(),endsAt:z.number().int(),message:z.string().max(800)}),
   z.object({action:z.literal('secret'),key:z.enum(['OPENAI_API_KEY','MERCADOPHONE_API_KEY','WHATSAPP_TOKEN','META_APP_SECRET','WHATSAPP_VERIFY_TOKEN','WHATSAPP_WEB_BRIDGE_TOKEN','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN']),value:z.string().min(8).max(4000)}),
   z.object({action:z.literal('webBridgeConfig'),url:z.string().max(300)}),
   z.object({action:z.literal('zapiConfig'),instanceId:z.string().regex(/^[A-Fa-f0-9]{32}$/)}),
@@ -92,7 +94,7 @@ export async function GET(request:Request){
       teamAvailable:await core.all("SELECT id,display_name AS name,avatar,slot FROM app_users WHERE role='attendant' AND active=1 AND presence='available' ORDER BY slot")
     };
     const secrets=Object.fromEntries(await Promise.all(['MERCADOPHONE_API_KEY','OPENAI_API_KEY','WHATSAPP_TOKEN','META_APP_SECRET','WHATSAPP_VERIFY_TOKEN','WHATSAPP_WEB_BRIDGE_TOKEN','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN'].map(async key=>[key,!!await core.secret(key)])));
-    return json({config:cfg,secrets,navigation,webBridge:await core.getSetting('whatsappWebBridge'),zapiInstanceId:await zapi.instanceId(),zapiWebhookReady:await zapi.webhookConfigured(),activation:await integrationStatus(cfg),ceciPaused:!!await core.getSetting('ceci:manualPause'),ceciReply:await core.getSetting('check:ceciReply'),autoSync:await autoSyncSettings(core.db()),webReceivedAt:(await zapi.received())?.at||0,whatsappReady:cfg.whatsappMode==='web'?!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected):core.runtime.WHATSAPP_WEBHOOK_PUBLIC==='true',conversations:await listSharedConversations(user),quotes:await core.all("SELECT q.* FROM quotes q LEFT JOIN conversations c ON c.id=q.conversation_id WHERE q.deleted_at=0 AND q.superseded_by='' AND (q.conversation_id='' OR (c.id IS NOT NULL AND c.channel!='test')) ORDER BY q.created DESC LIMIT 100"),catalog:await core.one('SELECT COUNT(*) AS count,MAX(synced) AS synced FROM products'),sync:await core.getSetting('sync'),erpCheck:await core.getSetting('erpCheck'),categories:await core.all('SELECT DISTINCT category FROM products ORDER BY category')});
+    return json({config:cfg,holiday:await currentHoliday(),secrets,navigation,webBridge:await core.getSetting('whatsappWebBridge'),zapiInstanceId:await zapi.instanceId(),zapiWebhookReady:await zapi.webhookConfigured(),activation:await integrationStatus(cfg),ceciPaused:!!await core.getSetting('ceci:manualPause'),ceciReply:await core.getSetting('check:ceciReply'),autoSync:await autoSyncSettings(core.db()),webReceivedAt:(await zapi.received())?.at||0,whatsappReady:cfg.whatsappMode==='web'?!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected):core.runtime.WHATSAPP_WEBHOOK_PUBLIC==='true',conversations:await listSharedConversations(user),quotes:await core.all("SELECT q.* FROM quotes q LEFT JOIN conversations c ON c.id=q.conversation_id WHERE q.deleted_at=0 AND q.superseded_by='' AND (q.conversation_id='' OR (c.id IS NOT NULL AND c.channel!='test')) ORDER BY q.created DESC LIMIT 100"),catalog:await core.one('SELECT COUNT(*) AS count,MAX(synced) AS synced FROM products'),sync:await core.getSetting('sync'),erpCheck:await core.getSetting('erpCheck'),categories:await core.all('SELECT DISTINCT category FROM products ORDER BY category')});
   }catch{return json({error:'Não foi possível carregar os dados. Tente novamente.'},503);}
 }
 
@@ -109,6 +111,7 @@ export async function POST(request:Request){
     if(!isOwner(user))return json({error:'Acesso restrito à administração.'},403);
     const a=actions.parse(raw);
     switch(a.action){
+      case 'holiday':{try{return json({ok:true,holiday:await saveHoliday(a)});}catch(error){if(error instanceof Error&&error.message==='HOLIDAY_INVALID')return json({error:'Informe um período válido, com término no futuro, de até 90 dias, e uma mensagem.'},400);throw error;}}
       case 'config':{
         const previous=await core.config();
         const agentChanged=(['name','greeting','instructions','handoff','model'] as const).some(key=>previous[key]!==a.config[key]);
