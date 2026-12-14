@@ -194,5 +194,20 @@ await core.setting('check:whatsappWebReceived',{provider:'zapi',instanceId:'AAAA
 for(const service of ['openai','internal'])await core.setting('check:'+service,{ok:true,fingerprint:await signature(service,cfg)});
 assert.equal(await inbound.activateCeciForInbound(cfg),true);
 assert.equal((await core.config()).enabled,true);
+// Run the entire inbound → catalog → stored card → provider text path. No model is scripted:
+// answering only the first line or asking the model to make up a price fails this test.
+await core.setting('config',{...await core.config(),enabled:true,flowMode:'catalog_handoff',catalogPricing:'lojista'});
+await core.setting('ceci:sessionPolicy',{mode:'daily'});
+const listId=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified')",listId,'Lista','5511000000000',Date.now());
+const goods=new Map([[6001,['FRONTAL IPHONE 12 OLED',189.91]],[6002,['BATERIA IPHONE XR',72.38]],[6003,['FRONTAL SAMSUNG A15 5G SEM ARO',80.09]],[6004,['CAMERA FRONTAL IPHONE 12 OLED',30.41]],[6005,['FRONTAL IPHONE 12 PRO OLED',305.10]],[6006,['FRONTAL A15 4G SEM ARO',35.09]],[6007,['CONECTOR IPHONE 11',11.29]]]);
+const oldFetch=globalThis.fetch;
+globalThis.fetch=async (input,init)=>{const u=new URL(String(input));const sku=Number(u.searchParams.get('codigoProduto'));const v=goods.get(sku);if(v&&u.hostname==='platform.mercadophone.tech')return Response.json({items:[{...raw(sku),nome:v[0],valorVenda:v[1]}],total:1,page:1,limit:100});return oldFetch(input,init);};
+for(const [sku,[name]] of goods)await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',sku,name,name.toLowerCase(),'Peças','{}',Date.now());
+await core.addMessage(listId,'user','Oi, quanto fica tela iPhone 12 OLED, bateria XR e frontal Samsung A15 5G sem aro?');await core.addMessage(listId,'user','E um conector');
+const firstList=await core.chatReply(listId);assert.ok(firstList);await core.publishCeciReply(listId,firstList);
+assert.deepEqual(firstList.result.catalog.map(x=>[x.productId,x.unitCents]),[[6001,18991],[6002,7238],[6003,8009]]);
+assert.equal(firstList.handoff,false);assert.ok(firstList.result.nextStep.includes('conector'));assert.ok(sent.at(-1).message.includes('189,91'));assert.ok(sent.at(-1).message.includes('72,38'));assert.ok(sent.at(-1).message.includes('80,09'));assert.doesNotMatch(sent.at(-1).message,/CAMERA|12 PRO|4G|40 unidades/i);
+await core.addMessage(listId,'user','iPhone 11');const clarified=await core.chatReply(listId);await core.publishCeciReply(listId,clarified);assert.deepEqual(clarified.result.catalog.filter(x=>x.productId===6007).map(x=>x.unitCents),[1129]);assert.ok(clarified.handoff);assert.doesNotMatch(sent.at(-1).message,/189,91|72,38/);
+console.log('PASS multi-piece production path: verified cent values per item in actual outgoing payload, sibling variants excluded, model clarification retains confirmed work, one handoff');
 sqlite.close();
 console.log('PASS: production core, exact prices, memory, quotes, handoff, 24s model response, three-model discovery, resumable failure, refreshed pricing and no real sends in validation');

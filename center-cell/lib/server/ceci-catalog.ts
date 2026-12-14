@@ -1,3 +1,4 @@
+import {pieceFamily} from './ceci-piece-list.ts';
 import {classifyProduct} from '../erp/catalog-classification.ts';
 import {productSearchPlan,productSearchScore} from '../erp/product-search.ts';
 const normalizeQuery=(query:string)=>query.replace(/\b(telas|frontais|baterias)\b/gi,word=>({telas:'tela',frontais:'frontal',baterias:'bateria'})[word.toLowerCase()]||word);
@@ -20,6 +21,8 @@ function genericAccessory(query:string){return /\b(?:cabo|cabos|carregador|adapt
 export function matchesCatalogRequest(query:string,name:string,allowGeneric=false){
   const plan=productSearchPlan(normalizeQuery(query));
   if(plan.tokens.length<2||productSearchScore(name,'',plan).matchedGroups!==plan.groups.length)return false;
+  const askedFamily=pieceFamily(query),actualFamily=pieceFamily(name);
+  if(askedFamily==='screen'&&actualFamily!=='screen')return false;
   const requested=modelsIn(query);
   if(requested.length!==1)return allowGeneric&&genericAccessory(query);
   if(!modelsIn(name).includes(requested[0]))return false;

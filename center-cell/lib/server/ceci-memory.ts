@@ -3,7 +3,7 @@ export type RequestedItem={productId:number;quantity:number};
 export type KnownProduct={id:number;name:string};
 export type MemoryFact={key:string;value:string;messageId:string};
 export type CeciMemory={
-  version:1;facts:MemoryFact[];pending:string;nextAction:string;
+  version:1;listClarifications?:string[];facts:MemoryFact[];pending:string;nextAction:string;
   products:KnownProduct[];lastOptions:number[];cart:RequestedItem[];
   currentQuoteId:string;introduced:boolean;updatedAt:number;
 };

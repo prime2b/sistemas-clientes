@@ -2,7 +2,7 @@ import type {QuoteDraft} from './erp/quote';
 
 export type ProductOption={productId:number;name:string;stock:number;unitCents:number};
 export type ProductCard={type:'products';intro:string;closing?:string;checkedAt:number;items:ProductOption[]};
-export type CatalogItem={productId:number;name:string;stock:number|null;unitCents:number|null;status:'available'|'unavailable'|'unconfirmed'};
+export type CatalogItem={requestLabel?:string;productId:number;name:string;stock:number|null;unitCents:number|null;status:'available'|'unavailable'|'unconfirmed'};
 export type CatalogCard={type:'catalog';intro:string;closing?:string;checkedAt:number;part:number;parts:number;total:number;items:CatalogItem[]};
 export type QuoteCard={type:'quote';intro:string;closing?:string;id:string;checkedAt:number;status:'awaiting'|'approved';items:{productId:number;name:string;quantity:number;unitCents:number;totalCents:number}[];totalCents:number};
 export type ChatCardData=ProductCard|QuoteCard|CatalogCard;
@@ -27,7 +27,7 @@ export function catalogMessages(intro:string,items:CatalogItem[],checkedAt:numbe
     const heading=index===0?intro:`Mais opções encontradas (${index+1}/${chunks.length}):`;
     const tail=index===chunks.length-1?closing:'';
     const card:CatalogCard={type:'catalog',intro:heading,closing:tail||undefined,checkedAt,part:index+1,parts:chunks.length,total:items.length,items:chunk};
-    const lines=chunk.map(item=>`${item.name}\nCód. ${item.productId} · ${item.status==='available'?`Disponível · ${brl(item.unitCents!)} un.`:item.status==='unavailable'?'Indisponível no momento':'Valor ou estoque não confirmado'}`);
+    const lines=chunk.map((item,i)=>`${item.requestLabel&&item.requestLabel!==chunk[i-1]?.requestLabel?item.requestLabel+'\n':''}${item.name}\nCód. ${item.productId} · ${item.status==='available'?`Disponível · ${brl(item.unitCents!)} un.`:item.status==='unavailable'?'Indisponível no momento':'Valor ou estoque não confirmado'}`);
     const body=[heading,...lines,index===chunks.length-1?`Encontrei ${items.length} ${items.length===1?'produto':'produtos'} no catálogo. Conferi os preços e o estoque das opções confirmadas. Os produtos ainda não estão reservados.`:'',tail].filter(Boolean).join('\n\n');
     if(body.length>4000)throw new Error('MESSAGE_TOO_LONG');
     return {body,card};

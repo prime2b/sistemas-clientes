@@ -1,3 +1,4 @@
+import {planPieces,resolvePieces,indexHints} from './ceci-piece-list';
 import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
@@ -194,8 +195,9 @@ export async function beginCeciSession(id:string,firstMessageId:string,day?:stri
  ]);
 }
 export async function forgetCeciMemory(id:string){await run('DELETE FROM settings WHERE key IN (?,?)','ceci:memory:'+id,'ceci:progress:'+id);}
-export type CeciReply={body:string;handoff:boolean;card?:ChatCardData;parts?:{body:string;card:ChatCardData}[];target:number;result:AgentResult;quoteId:string;deletedCount:number};
+export type CeciReply={body:string;handoff:boolean;card?:ChatCardData;parts?:{body:string;card?:ChatCardData}[];target:number;result:AgentResult;quoteId:string;deletedCount:number};
 export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:number}):Promise<CeciReply|undefined>{
+  const replyStarted=Date.now();
   let c=await one('SELECT * FROM conversations WHERE id=?',id);
   if(!c||c.status!=='bot')return;
   const inbound=await latestCeciInbound(id);
@@ -279,6 +281,49 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     await audit('catalog',{query,items,total:candidates.length,checkedAt});
     return {items,total:candidates.length,checkedAt};
   };
+  // This path runs before the one-product prefetch and before any model may hand off.
+  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?planPieces(messages,memory.listClarifications):null;
+  if(cfg.flowMode==='catalog_handoff'&&memory.listClarifications?.length&&!lines){
+    const missing=memory.listClarifications.join('; ');memory.listClarifications=[];memory.pending='Equipe esclarecer: '+missing;
+    const body='Vou chamar a equipe para conferir o que ficou pendente com você.';
+    return {body,handoff:true,target,deletedCount,quoteId:'',result:{text:body,nextStep:'',profile,memory,checkedAt:0,previousQuoteId:memory.currentQuoteId,handoff:{reason:'informacao_nao_confirmada',summary:memory.pending+' — resposta do cliente: '+inbound.body,quoteId:null,messageId:inbound.id}}};
+  }
+  if(lines){
+    const lookup=await resolvePieces(lines,{active,deadline:Math.min(replyStarted+9000,Date.now()+9500),
+      find:async line=>{const hint=indexHints(line)[0];if(!hint)return [];return (await all('SELECT id,name FROM products WHERE search LIKE ? ORDER BY name,id',sqlLike(hint))).map(r=>({id:Number(r.id),name:String(r.name)}));},
+      read:async sku=>{const found=await (await client()).product(sku);if(!found)return null;return {...productForQuote(found.item,centerCellPolicy(profile)),at:found.checkedAt};}
+    });
+    const notes:string[]=[],clarify:string[]=[],catalog:CatalogItem[]=[];
+    for(const [i,r] of lookup.entries()){
+      const label=r.line.label.replace(/[\n*]/g,' ').slice(0,100);
+      const prefix=(i+1)+'. '+label;
+      catalog.push(...r.items.map(p=>({...p,requestLabel:prefix})));
+      if(r.state==='clarify'){clarify.push(r.line.label);notes.push(prefix+' — falta identificar a peça ou o modelo.');}
+      if(r.state==='not_found')notes.push(prefix+' — não localizei uma opção exata.');
+      if(r.state==='unavailable')notes.push(prefix+' — sem opção disponível confirmada.');
+      if(r.state==='unverified')notes.push(prefix+' — não consegui confirmar o valor agora.');
+      if(r.state==='partial')notes.push(prefix+' — há outras opções ainda sem confirmação.');
+      await audit('catalog',{query:label,items:r.items,total:r.items.length,checkedAt:r.checkedAt});
+    }
+    memory.introduced=true;memory.lastOptions=[...new Set(catalog.map(p=>p.productId))];mergeProducts(memory,catalog.map(p=>({id:p.productId,name:p.name})));
+    const unresolved=lookup.filter(r=>r.state!=='confirmed').map(r=>r.line.label+' ('+r.state+')');
+    memory.listClarifications=clarify;memory.pending=unresolved.join('; ');memory.nextAction=clarify.length?'Esclarecer o item pendente.':'Continuar com a equipe.';
+    const follow=clarify.length?'Sobre “'+clarify[0].slice(0,100)+'”: pode confirmar a peça e o modelo completo?':'Vou passar para a equipe continuar com você.';
+    const closing=[...notes,follow].join('\n');
+    const intro=catalog.length?'Separei os valores por item do seu pedido:':'Conferi seu pedido por item:';
+    const result:AgentResult={text:intro,nextStep:closing,memory,profile,checkedAt:Math.min(...lookup.map(r=>r.checkedAt)),previousQuoteId:memory.currentQuoteId,catalog,
+      ...(!clarify.length?{handoff:{reason:catalog.length?'catalogo_listado':'informacao_nao_confirmada',summary:lookup.map(r=>r.line.label+': '+(r.items.map(p=>p.productId+' '+p.name).join(', ')||r.state)).join('; '),quoteId:null,messageId:inbound.id}}:{})};
+    await active();
+    // Keep every pending line visible even when a long order exceeds the channel text limit.
+    const split=closing.length>850;
+    const parts:NonNullable<CeciReply['parts']>=catalog.length?catalogMessages(intro,catalog,result.checkedAt,split?'':closing):[];
+    if(split||!parts.length){
+      let body=catalog.length?'':intro;
+      for(const line of [...notes,follow]){if(body.length+line.length+2>3000){parts.push({body});body='';}body+=(body?'\n':'')+line;}
+      if(body)parts.push({body});
+    }
+    return {...parts[0],parts,handoff:!!result.handoff,target,result,quoteId:'',deletedCount};
+  }
   const signature=JSON.stringify(['shared-catalog-v1',cfg.flowMode,cfg.catalogPricing,cfg.model,cfg.name,cfg.greeting,cfg.instructions,cfg.handoff]);
   const stored=await getSetting('ceci:progress:'+id);
   const checkpoint=stored?.target===target&&stored?.deletedCount===deletedCount&&stored?.signature===signature&&Date.now()-stored.at<10*60_000?stored.value as AgentCheckpoint:undefined;
@@ -376,7 +421,7 @@ export async function publishCeciReply(id:string,reply:CeciReply){
       if(await one('SELECT id FROM messages WHERE id=?',messageId))continue;
       if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
       await verifySend();const providerMessageId=!simulation?await sendWhatsapp(c,part.body):undefined;
-      await run('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created) VALUES (?,?,?,?,?,?,?)',messageId,id,'assistant',part.body,simulation?'saved':'accepted',JSON.stringify(part.card),Date.now());if(providerMessageId&&c.channel==='whatsapp_web'){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}
+      await run('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created) VALUES (?,?,?,?,?,?,?)',messageId,id,'assistant',part.body,simulation?'saved':'accepted',part.card?JSON.stringify(part.card):'',Date.now());if(providerMessageId&&c.channel==='whatsapp_web'){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}
     }
   }else if(!simulation&&!existing){await verifySend();providerMessageId=await sendWhatsapp(c,reply.body);}
   // The message and the memory are saved together so another worker cannot answer the same batch.

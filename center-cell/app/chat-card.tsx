@@ -6,9 +6,9 @@ const checked=(timestamp:number)=>new Date(timestamp).toLocaleTimeString('pt-BR'
 
 export default function ChatCard({card,onApprove}:{card:ChatCardData;onApprove?:()=>void}){
   if(card.type==='catalog')return <><div className="cc-chat-card cc-product-card" aria-label={`Produtos encontrados, parte ${card.part} de ${card.parts}`}>
-    {card.items.map(item=><div className="cc-card-item" key={item.productId}>
+    {card.items.map((item,i)=><div className="cc-card-item" key={(item.requestLabel||'')+item.productId}>
       <span className="cc-card-product-icon"><Smartphone size={19}/></span>
-      <span className="cc-card-product-info"><strong>{item.name}</strong><small>Cód. {item.productId} · {item.status==='available'?'Disponível':item.status==='unavailable'?'Indisponível no momento':'Consulta pendente'}</small></span>
+      <span className="cc-card-product-info">{item.requestLabel&&item.requestLabel!==card.items[i-1]?.requestLabel&&<small>{item.requestLabel}</small>}<strong>{item.name}</strong><small>Cód. {item.productId} · {item.status==='available'?'Disponível':item.status==='unavailable'?'Indisponível no momento':'Consulta pendente'}</small></span>
       <strong className="cc-card-price">{item.status==='available'&&item.unitCents!==null?money(item.unitCents):'—'}</strong>
     </div>)}
     <div className="cc-card-freshness">{card.part} de {card.parts} · {card.total} {card.total===1?'produto encontrado':'produtos encontrados'} · consulta às {checked(card.checkedAt)}</div>

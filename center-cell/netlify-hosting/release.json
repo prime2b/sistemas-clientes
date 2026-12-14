@@ -1,6 +1,6 @@
 {
-  "version": 105,
-  "sourceCommit": "5c6ca2d6eda9febad268cca07bd1135bb1ba30a0",
-  "release": "Sessões diárias da Ceci com retorno ao fluxo anterior",
-  "date": "2026-12-08"
+  "version": 106,
+  "sourceCommit": "82a81305ac8e7aa2fd79ec13ece9074600bd92a5",
+  "release": "Cotação de listas de peças com valores confirmados por SKU",
+  "date": "2026-12-14"
 }
