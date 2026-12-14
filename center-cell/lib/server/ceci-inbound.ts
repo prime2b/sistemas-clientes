@@ -76,7 +76,9 @@ export async function processCeci(conversationId:string,options?:{foreground?:bo
     publish:async reply=>{
       publishing=true;if(!simulation){if(await activeHoliday()){await markHolidayObserved(conversationId,reply.target);throw new Error('CECI_STOPPED');}const incident=await productionIncident();if(incident)throw new Error(incident.reason);if(!(await core.config()).enabled||await core.getSetting('ceci:manualPause'))throw new Error('CECI_STOPPED');}
       await core.publishCeciReply(conversationId,reply);
-      await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'answered',at:Date.now(),queueMs:Math.max(0,generationAt-inboundAt),generationMs,deliveryMs:Math.max(0,Date.now()-generationAt-generationMs),durationMs:Math.max(0,Date.now()-inboundAt)});
+      const at=Date.now(),timing={queueMs:Math.max(0,generationAt-inboundAt),generationMs,deliveryMs:Math.max(0,at-generationAt-generationMs),durationMs:Math.max(0,at-inboundAt)};
+      await core.setting(simulation?'playground:state:'+conversationId:'check:ceciReply',{state:'answered',at,...timing});
+      if(!simulation&&(timing.durationMs>=5000||Math.random()<1/32))console.info('ceci_reply_latency',JSON.stringify(timing));
     },
     fail:async(error,target)=>{
       if(!simulation&&await activeHoliday()){await markHolidayObserved(conversationId,target);return;}

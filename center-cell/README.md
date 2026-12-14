@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 106.
-- Commit de origem: `82a81305ac8e7aa2fd79ec13ece9074600bd92a5`.
+- Sites: versão 107.
+- Commit de origem: `bd82282bf624194fa4adc1aa1f358d6c8376a8a1`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Desempenho em picos de atendimento
+
+Na mesma carga isolada de 24 conversas e 384 conferências de preço, as operações de banco caíram de 2.856 para 1.680. Para repetir o teste, execute `node --experimental-strip-types tests/ceci-burst.mjs`. O tempo de entrega no WhatsApp depende dos serviços externos. Os registros de produção separam espera, geração e entrega sem gravar texto, telefone ou preço. O checkpoint anterior é a versão 106; a migração só adiciona índices.
 
 ## Listas de peças
 

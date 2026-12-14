@@ -3,7 +3,7 @@ import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from 
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
 import {initialProductQueries} from './ceci-search';
-import {adoptCeciModel,CECI_DEFAULT_MODEL} from './ceci-model-update';
+import {adoptCeciModel,CECI_DEFAULT_MODEL,CECI_MODEL_REVISION} from './ceci-model-update';
 import {requestCeciModel} from './ceci-model-client';
 import {catalogSearchTerms,matchesCatalogRequest,initialCatalogQuery,commercialProfileEvidence} from './ceci-catalog';
 import { env } from 'cloudflare:workers';
@@ -35,10 +35,14 @@ function normalizeTeam(value:unknown){
   return names;
 }
 export async function config(){
-  await adoptCeciModel(db());
-  const row=await one('SELECT value FROM settings WHERE key=?','config');
+  const settings=await all('SELECT key,value FROM settings WHERE key IN (?,?,?)','config','personaRevision',CECI_MODEL_REVISION);
+  let row=settings.find(r=>r.key==='config');
+  if(!settings.some(r=>r.key===CECI_MODEL_REVISION)){
+    await adoptCeciModel(db());
+    row=(await one('SELECT value FROM settings WHERE key=?','config'))??undefined;
+  }
   const stored=row?JSON.parse(row.value):{};
-  const revision=await one('SELECT value FROM settings WHERE key=?','personaRevision');
+  const revision=settings.find(r=>r.key==='personaRevision');
   if(revision?.value!==JSON.stringify(PERSONA_REVISION)){
     // A persona revision may add defaults, but must never replace admin edits.
     const next={...defaults,...stored,team:normalizeTeam(stored.team)};
@@ -205,20 +209,22 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   const target=options?.target??Number(inbound.seq);
   const audit=c.channel==='test'?(kind:string,data:unknown)=>automaticEvidence(id,target,kind,data):async(_kind:string,_data:unknown)=>{};
   const deletedCount=Number((await one('SELECT COUNT(*) AS total FROM messages WHERE conversation_id=? AND deleted_at>0',id))?.total||0);
-  const active=async()=>{
+  // Share only a read already in flight for this turn; later guards always
+  // re-read ownership, deletions and the newest inbound in one DB snapshot.
+  let checking:Promise<void>|undefined;
+  const readActive=async()=>{
+    const current=await one("SELECT status,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount,(SELECT rowid FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid DESC LIMIT 1) AS seq FROM conversations WHERE id=?",id,id,id);
     if(options?.signal?.aborted)throw new Error('CECI_TIMEOUT');
-    const current=await one('SELECT status,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount FROM conversations WHERE id=?',id,id);
     if(current?.status!=='bot')throw new Error('CECI_STOPPED');
-    if(Number(current.deletedCount)!==deletedCount)throw new Error('CECI_SUPERSEDED');
-    if(Number((await latestCeciInbound(id))?.seq)!==target)throw new Error('CECI_SUPERSEDED');
+    if(Number(current.deletedCount)!==deletedCount||Number(current.seq)!==target)throw new Error('CECI_SUPERSEDED');
   };
+  const active=()=>options?.signal?.aborted?Promise.reject(new Error('CECI_TIMEOUT')):(checking??=readActive().finally(()=>{checking=undefined;}));
   await active();
   // Convert all unanswered voice fragments in this turn before determining the
   // product or calling the conversation model, retaining the original attachment.
   if(c.channel==='whatsapp_web'){
-    const firstSeq=Number((await getSetting('ceci:session:'+id))?.firstSeq||0);
-    const answered=Number((await getSetting('ceci:answered:'+id))?.seq||0);
-    const lastAgent=Number((await one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND author_id!='whatsapp-auto-greeting' AND deleted_at=0 AND rowid<=?",id,target))?.seq||0);
+    const [start,ack,agent]=await Promise.all([getSetting('ceci:session:'+id),getSetting('ceci:answered:'+id),one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND author_id!='whatsapp-auto-greeting' AND deleted_at=0 AND rowid<=?",id,target)]);
+    const firstSeq=Number(start?.firstSeq||0),answered=Number(ack?.seq||0),lastAgent=Number(agent?.seq||0);
     const audio=await all("SELECT id,media_data FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
     if(audio.length){const {transcribeAudio}=await import('./ceci-audio');for(const message of audio){await active();await transcribeAudio(message.id,options?.signal||AbortSignal.timeout(25000));}
       // The same context guard used for the first text also applies to speech.
@@ -289,8 +295,14 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     return {body,handoff:true,target,deletedCount,quoteId:'',result:{text:body,nextStep:'',profile,memory,checkedAt:0,previousQuoteId:memory.currentQuoteId,handoff:{reason:'informacao_nao_confirmada',summary:memory.pending+' — resposta do cliente: '+inbound.body,quoteId:null,messageId:inbound.id}}};
   }
   if(lines){
+    const indexReads=new Map<string,Promise<{id:number;name:string}[]>>();
+    const candidatesFor=(hint:string)=>{
+      let result=indexReads.get(hint);
+      if(!result){result=all('SELECT id,name FROM products WHERE search LIKE ? ORDER BY name,id',sqlLike(hint)).then(rows=>rows.map(r=>({id:Number(r.id),name:String(r.name)})));indexReads.set(hint,result);}
+      return result;
+    };
     const lookup=await resolvePieces(lines,{active,deadline:Math.min(replyStarted+9000,Date.now()+9500),
-      find:async line=>{const hint=indexHints(line)[0];if(!hint)return [];return (await all('SELECT id,name FROM products WHERE search LIKE ? ORDER BY name,id',sqlLike(hint))).map(r=>({id:Number(r.id),name:String(r.name)}));},
+      find:async line=>{const hint=indexHints(line)[0];return hint?candidatesFor(hint):[];},
       read:async sku=>{const found=await (await client()).product(sku);if(!found)return null;return {...productForQuote(found.item,centerCellPolicy(profile)),at:found.checkedAt};}
     });
     const notes:string[]=[],clarify:string[]=[],catalog:CatalogItem[]=[];
@@ -404,22 +416,25 @@ export async function publishCeciReply(id:string,reply:CeciReply){
   const verifySend=async()=>{
     if(simulation)return;
     const {activeHoliday,markHolidayObserved}=await import('./holiday');if(await activeHoliday()){await markHolidayObserved(id,reply.target);throw new Error('CECI_STOPPED');}
-    const cfg=await config(),{productionIncident}=await import('./ceci-production-health');
-    const incident=await productionIncident();if(incident)throw new Error(incident.reason);
-    if(!cfg.enabled||await getSetting('ceci:manualPause')||(await one('SELECT status FROM conversations WHERE id=?',id))?.status!=='bot')throw new Error('CECI_STOPPED');
+    const {productionIncident}=await import('./ceci-production-health');
+    const [cfg,incident,paused]=await Promise.all([config(),productionIncident(),getSetting('ceci:manualPause')]);
+    if(incident)throw new Error(incident.reason);
+    if(!cfg.enabled||paused)throw new Error('CECI_STOPPED');
     if(c.channel==='whatsapp_web'){
       const {connection,instanceId}=await import('./zapi');if(!(await connection())?.connected)throw new Error('CECI_STOPPED');
       const guard=await getSetting('ceci:routeGuard:'+id),latest=await latestCeciInbound(id);
       if(guard?.messageId===latest?.id){const {inboxBoundary,protectedContact}=await import('./zapi-inbox');const instance=await instanceId(),boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||boundary.epoch!==guard.epoch||await protectedContact(instance,Array.isArray(guard.phones)?guard.phones:[c.phone],id,{knownAt:Number(guard.knownAt||0),dailyDay:typeof guard.dailyDay==='string'?guard.dailyDay:undefined}))throw new Error('CECI_CONTEXT_PROTECTED');}
     }
-    if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
+    const live=await one("SELECT status,(SELECT MAX(rowid) FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0) AS seq,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount FROM conversations WHERE id=?",id,id,id);
+    if(live?.status!=='bot')throw new Error('CECI_STOPPED');
+    if(Number(live.seq)!==reply.target||Number(live.deletedCount)!==reply.deletedCount)throw new Error('CECI_SUPERSEDED');
   };
   let providerMessageId:string|undefined;
   if(reply.parts?.length){
     for(const [index,part] of reply.parts.entries()){
       const messageId=index===0?firstId:firstId+'-part-'+(index+1);
       if(await one('SELECT id FROM messages WHERE id=?',messageId))continue;
-      if(Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
+      if(simulation&&Number((await latestCeciInbound(id))?.seq)!==reply.target)throw new Error('CECI_SUPERSEDED');
       await verifySend();const providerMessageId=!simulation?await sendWhatsapp(c,part.body):undefined;
       await run('INSERT OR IGNORE INTO messages (id,conversation_id,role,body,status,card_data,created) VALUES (?,?,?,?,?,?,?)',messageId,id,'assistant',part.body,simulation?'saved':'accepted',part.card?JSON.stringify(part.card):'',Date.now());if(providerMessageId&&c.channel==='whatsapp_web'){const {linkMessage}=await import('./zapi');await linkMessage(providerMessageId,messageId);}
     }

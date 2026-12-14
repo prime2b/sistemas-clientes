@@ -19,9 +19,10 @@ const commercialFilter="id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fa
 function trustedReceipt(row:Row|null){const m=parseMedia(row?.media_data);return !!m&&m.kind==='document'&&/^compra\d+\.pdf$/i.test(m.name)&&/obrigado pela prefer[eê]ncia.*recibo/i.test(m.caption||String(row?.body||''));}
 /** Daily ownership depends on actions of the current visit, not a rolling 24h
  * history marker. A real claim, reply or handoff within the visit still wins. */
-export async function dailyDecision(c:Row|null,day:string,text:string):Promise<{newSession:boolean;human:boolean;reason:string;knownAt:number;lastAt:number}>{
+export async function dailyDecision(c:Row|null,day:string,text:string,previousSession?:Row|null):Promise<{newSession:boolean;human:boolean;reason:string;knownAt:number;lastAt:number}>{
  if(!c)return {newSession:true,human:false,reason:'new_contact',knownAt:0,lastAt:0};
- const id=String(c.id),session=await core.getSetting('ceci:session:'+id);
+ const id=String(c.id),session=previousSession===undefined?await core.getSetting('ceci:session:'+id):previousSession;
+ if(session?.day===day&&c.status==='bot'&&!c.assigned&&!c.assigned_user_id&&!Number(c.claimed_at||0))return {newSession:false,human:false,reason:'current_bot',knownAt:Number(session.knownAt||0),lastAt:Number(c.last_inbound||0)};
  const handback=await core.one("SELECT rowid AS seq FROM messages WHERE conversation_id=? AND role='note' AND body LIKE '% devolveu explicitamente o atendimento à Ceci.' ORDER BY rowid DESC LIMIT 1",id);
  const first=Math.max(Number(session?.firstSeq||0),Number(handback?.seq||0)+1);
  const [last,human,ownerNote,greeting]=await Promise.all([
@@ -109,7 +110,7 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
  if(own){if(!c)c=await createConversation({phone,name,status:greeting?'bot':'human'});if(!greeting){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?),archived_at=0 WHERE id=?",Date.now(),c.id);}
   await core.addMessage(c.id,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',messageId,undefined,greeting?{id:NATIVE_GREETING_AUTHOR,name:'WhatsApp · Saudação automática'}:{id:'',name:'Equipe · WhatsApp'},undefined,media);archive();return;
  }
- const decision=await dailyDecision(c,day,text),paused=!!await core.getSetting('ceci:manualPause');
+ const [decision,paused]=await Promise.all([dailyDecision(c,day,text,previousSession),core.getSetting('ceci:manualPause')]);
  // History-list markers alone never block a genuine new daily visit; actual
  // human sends observed today still do, except a verified completed sale.
  const protectedHuman=await protectedContact(instance,[phone,alias],c?.id,{knownAt:decision.knownAt,dailyDay:day});

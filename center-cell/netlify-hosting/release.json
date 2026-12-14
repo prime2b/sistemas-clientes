@@ -1,6 +1,6 @@
 {
-  "version": 106,
-  "sourceCommit": "82a81305ac8e7aa2fd79ec13ece9074600bd92a5",
-  "release": "Cotação de listas de peças com valores confirmados por SKU",
+  "version": 107,
+  "sourceCommit": "bd82282bf624194fa4adc1aa1f358d6c8376a8a1",
+  "release": "Menos espera na cotação de peças em horário de pico",
   "date": "2026-12-14"
 }
