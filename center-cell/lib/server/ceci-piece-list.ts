@@ -47,9 +47,25 @@ export function indexHints(line:PieceLine):string[]{
  // against the fresh product name before accepting a price.
  const digit=line.device.match(/\d+/)?.[0];if(digit)return [digit];if(line.device)return [line.device.replace(/^iphone\s*/i,'').toLowerCase().trim()||'iphone'];return line.qualifiers.slice(0,1).map(w=>w==='tipoc'?'c':w);
 }
-function pendingText(messages:{role:string;body:string}[]){return messages.slice(messages.findLastIndex(m=>m.role!=='user')+1).map(m=>m.body).join('\n');}
+// A provider's attachment label is transport metadata, never a requested SKU.
+// Keep a real caption (and literal uses of the word “figurinha” in a product).
+export function purchaseText(body:string){return body.split('\n').map(line=>line.replace(/^\s*\[(?:figurinha|sticker)\]\s*/iu,'')).filter(line=>line.trim()).join('\n').trim();}
+export function pieceLabel(label:string){return label.replace(/^[\s•\-*]+|^\d+[.)]\s*/g,'').replace(/^e\s+(?:um(?:a)?\s+)?/i,'').replace(/[?*!\n]+/g,' ').trim().slice(0,100).replace(/\b([asmg])(\d{1,3})\b/gi,(_,l,n)=>l.toUpperCase()+n).replace(/\biphone\b/gi,'iPhone').replace(/\b(xr|xs|usb|oled|lcd|bn5d)\b/gi,s=>s.toUpperCase());}
+export function askMissing(line:PieceLine){
+ const label=pieceLabel(line.label);
+ if(line.device&&!line.family)return 'Qual peça você precisa para o '+pieceLabel(line.device)+'?';
+ if(line.family&&!line.device){
+  const article=['battery','screen','camera','lens','film','case','cover','tray','adhesive'].includes(line.family)?'a':'o';
+  const name=label.replace(/^(?:(?:um|uma|a|o)\s+)/i,'');
+  return 'Para qual modelo você precisa d'+article+' '+name+'?';
+ }
+ return 'Você pode me dizer a peça e o modelo para eu cotar “'+label+'”?';
+}
 export function planPieces(messages:{role:string;body:string}[],pending:string[]=[]):PieceLine[]|null{
- const input=pendingText(messages).trim();if(!input)return null;
+ const turn=messages.slice(messages.findLastIndex(m=>m.role!=='user')+1);
+ const raw=turn.map(m=>m.body).join('\n');
+ const input=purchaseText(raw);if(!input)return null;
+ pending=pending.map(purchaseText).filter(Boolean);
  const f=fold(input).replace(/\b(telas?|frontal|display)\s+(baterias?)\b/g,'$1 e $2');
  const restatement=sourceLine(input);
  if(pending.length&&restatement.device&&!restatement.unclear&&restatement.family===sourceLine(pending[0]).family&&!/[;,\n+]/.test(input)&&!(/\s+e\s+/i.test(input)))return [restatement,...pending.slice(1).map(sourceLine)];
@@ -91,7 +107,12 @@ export function planPieces(messages:{role:string;body:string}[],pending:string[]
  }
  // A piece-only heading followed by device lines is a heading, not an extra request.
  if(lines.length>1&&lines[0].unclear&&lines[0].family&&!lines[0].device&&lines.slice(1).every(l=>l.family===lines[0].family&&l.device)&&groupLines[1]&&!groupLines[1].family)lines.shift();
- if(!(lines.length>=2&&lines.some(l=>l.family||l.sku)))return null;
+ // A single complete part surrounded by a reaction or a standalone follow-up
+ // (“Vcs tem?”) is one request, even if it arrived in several bubbles.
+ const last=clean(purchaseText(turn.at(-1)?.body||''));
+ const availability=/^(?:(?:vc|vcs|voce|voces) )?(?:tem|teria|teriam|tem disponivel|tem ai)$/;
+ const single=lines.length===1&&!lines[0].unclear&&(raw.trim()!==input||turn.length>1&&availability.test(last));
+ if(!single&&!(lines.length>=2&&lines.some(l=>l.family||l.sku)))return null;
  return [...new Map(lines.map(l=>[JSON.stringify([l.family,l.device,l.qualifiers,l.sku,l.unclear?l.label:'']),l])).values()];
 }
 

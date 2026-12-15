@@ -209,5 +209,23 @@ assert.deepEqual(firstList.result.catalog.map(x=>[x.productId,x.unitCents]),[[60
 assert.equal(firstList.handoff,false);assert.ok(firstList.result.nextStep.includes('conector'));assert.ok(sent.at(-1).message.includes('189,91'));assert.ok(sent.at(-1).message.includes('72,38'));assert.ok(sent.at(-1).message.includes('80,09'));assert.doesNotMatch(sent.at(-1).message,/CAMERA|12 PRO|4G|40 unidades/i);
 await core.addMessage(listId,'user','iPhone 11');const clarified=await core.chatReply(listId);await core.publishCeciReply(listId,clarified);assert.deepEqual(clarified.result.catalog.filter(x=>x.productId===6007).map(x=>x.unitCents),[1129]);assert.ok(clarified.handoff);assert.doesNotMatch(sent.at(-1).message,/189,91|72,38/);
 console.log('PASS multi-piece production path: verified cent values per item in actual outgoing payload, sibling variants excluded, model clarification retains confirmed work, one handoff');
+// The sticker from the reported A34 quote is a reaction, while an unverified
+// fourth candidate is a private follow-up, not a price or question for the buyer.
+const a34=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified')",a34,'Fixture','5511000000034',Date.now());
+const fixtures=[[7650088,'FRONTAL SAMSUNG A34 C/A LCD',73],[4637198,'FRONTAL SAMSUNG A34 C/A OLED DIAMONDS',198.90],[4456886,'FRONTAL SAMSUNG A34 C/A VIVID (CAIXA LARANJA) ASUGAR PREMIUM',216],[7000034,'FRONTAL SAMSUNG A34 PENDENTE',null]];
+for(const [sku,name,price] of fixtures){goods.set(sku,[name,price]);await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',sku,name,name.toLowerCase(),'Peças','{}',Date.now());}
+for(const text of ['[Figurinha]','Frontal A34','Vcs tem'])await core.addMessage(a34,'user',text);
+const a34Reply=await core.chatReply(a34);assert.ok(a34Reply?.handoff);assert.deepEqual(a34Reply.result.memory.listClarifications,[]);assert.match(a34Reply.result.handoff.summary,/demais opções/);
+const actual=[...a34Reply.card.items].sort((a,b)=>a.unitCents-b.unitCents).map(p=>[p.productId,p.unitCents]);
+assert.deepEqual(actual,[[7650088,7300],[4637198,19890],[4456886,21600]]);
+assert.ok(a34Reply.card.items.every(p=>!p.requestLabel));assert.equal(a34Reply.card.intro,'Para o A34, confirmei estas opções:');
+assert.equal(a34Reply.card.closing,'Vou chamar uma atendente para continuar com você.');
+const sendsBefore=sent.length;await core.publishCeciReply(a34,a34Reply);assert.equal(sent.length,sendsBefore+1);
+assert.doesNotMatch(sent.at(-1).message,/figurinha|pendente|sem confirma|7000034|falta identificar|modelo completo|2\. frontal|ainda não estão reservados/i);
+// Recover the old unanswered question without quoting the same three parts again.
+await core.run("UPDATE conversations SET status='bot' WHERE id=?",a34);
+await core.setting('ceci:memory:'+a34,{...a34Reply.result.memory,listClarifications:['[figurinha]'],pending:'[figurinha] (clarify); frontal a34 (partial)',nextAction:'Esclarecer o item pendente.'});
+await core.addMessage(a34,'user','Obrigado');const recovered=await core.chatReply(a34);assert.ok(recovered.handoff);assert.equal(recovered.result.catalog,undefined);assert.doesNotMatch(recovered.body,/figurinha|R\$|modelo/i);
+console.log('PASS: A34 regression — three exact prices in card and WhatsApp, one human handoff; unverified SKU only tracked internally.');
 sqlite.close();
 console.log('PASS: production core, exact prices, memory, quotes, handoff, 24s model response, three-model discovery, resumable failure, refreshed pricing and no real sends in validation');

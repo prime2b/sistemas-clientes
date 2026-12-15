@@ -1,6 +1,6 @@
 {
-  "version": 107,
-  "sourceCommit": "bd82282bf624194fa4adc1aa1f358d6c8376a8a1",
-  "release": "Menos espera na cotação de peças em horário de pico",
-  "date": "2026-12-14"
+  "version": 108,
+  "sourceCommit": "0733ebe9ccd5fd48a93dd0c1cd27b0190624f3ed",
+  "release": "Cotações claras, sem tratar figurinhas como peças",
+  "date": "2026-12-15"
 }

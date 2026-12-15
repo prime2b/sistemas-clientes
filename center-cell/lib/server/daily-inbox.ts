@@ -128,5 +128,5 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
  else{const session=await core.getSetting('ceci:session:'+id);if(session&&!session.day)await core.setting('ceci:session:'+id,{...session,day,knownAt:decision.knownAt});else if(!session)await core.setting('ceci:session:'+id,{firstSeq:Number((await core.one("SELECT MIN(rowid) AS seq FROM messages WHERE conversation_id=? AND role='user'",id))?.seq||seq),at:Date.now(),day,knownAt:decision.knownAt});}
  await core.setting('ceci:routeGuard:'+id,{messageId,epoch,phones:[phone,alias].filter(Boolean),knownAt:decision.knownAt,dailyDay:day});
  if(decision.newSession)console.info('ceci_daily_session_started',decision.reason);
- defer(runDaily(id,seq,!!media&&!audio||!text&&!audio).catch(()=>console.warn('ceci_daily_dispatch_failed')));
+ defer(runDaily(id,seq,!!media&&!audio&&!(media.kind==='sticker'&&media.caption)||!text&&!audio).catch(()=>console.warn('ceci_daily_dispatch_failed')));
 }

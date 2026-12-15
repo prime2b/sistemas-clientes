@@ -1,4 +1,4 @@
-import {planPieces,resolvePieces,indexHints} from './ceci-piece-list';
+import {planPieces,resolvePieces,indexHints,purchaseText,pieceLabel,askMissing} from './ceci-piece-list';
 import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
@@ -183,7 +183,7 @@ export async function identifyMercadoPhoneCustomer(id:string,options?:{row?:Reco
   }
 }
 export async function latestCeciInbound(id:string){
-  return await one("SELECT rowid AS seq,id,created FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid DESC LIMIT 1",id);
+  return await one("SELECT rowid AS seq,id,created FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND author_id!='whatsapp-social' ORDER BY rowid DESC LIMIT 1",id);
 }
 export async function resetCeciOrder(id:string){
   const memory=readCeciMemory(await getSetting('ceci:memory:'+id));
@@ -213,7 +213,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   // re-read ownership, deletions and the newest inbound in one DB snapshot.
   let checking:Promise<void>|undefined;
   const readActive=async()=>{
-    const current=await one("SELECT status,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount,(SELECT rowid FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid DESC LIMIT 1) AS seq FROM conversations WHERE id=?",id,id,id);
+    const current=await one("SELECT status,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount,(SELECT rowid FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND author_id!='whatsapp-social' ORDER BY rowid DESC LIMIT 1) AS seq FROM conversations WHERE id=?",id,id,id);
     if(options?.signal?.aborted)throw new Error('CECI_TIMEOUT');
     if(current?.status!=='bot')throw new Error('CECI_STOPPED');
     if(Number(current.deletedCount)!==deletedCount||Number(current.seq)!==target)throw new Error('CECI_SUPERSEDED');
@@ -236,8 +236,9 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
   const sessionStart=Number(session?.firstSeq||0);const dailyCatalog=!!session?.day&&(await (await import('./daily-inbox')).sessionPolicy()).mode==='daily';
-  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id!='whatsapp-auto-greeting' ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
-  const messages=history.reverse() as {id:string;role:string;body:string;created:number}[];
+  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const storedMessages=history.reverse() as {id:string;role:string;body:string;created:number}[];
+  const messages=storedMessages.flatMap(m=>{if(m.role!=='user')return [m];const body=purchaseText(m.body);return body?[{...m,body}]:[];});
   const {dailyGreeting}=await import('../ceci-session-policy');const newGreeting=dailyCatalog&&messages.length>0&&messages.length<=4&&messages.every(m=>m.role==='user'&&dailyGreeting(m.body));
   const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&(openingGreeting(messages)||newGreeting);
   let clientPromise:ReturnType<typeof erp>|undefined;
@@ -251,6 +252,12 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   if(!key)throw new Error('Conecte a OpenAI em Integrações para testar a IA.');
   const profile=c.profile==='nao_identificado'&&(commercialProfileEvidence(messages)!==null||cfg.flowMode==='catalog_handoff'&&cfg.catalogPricing==='lojista')?'lojista':c.profile;
   const memory=readCeciMemory(await getSetting('ceci:memory:'+id));
+  const staleStickerOnly=!!memory.listClarifications?.length&&memory.listClarifications.every(l=>!purchaseText(l));
+  if(memory.listClarifications?.some(l=>!purchaseText(l))){
+    memory.listClarifications=memory.listClarifications.map(purchaseText).filter(Boolean);
+    memory.pending=memory.pending.split('; ').filter(l=>!/^\s*\[(?:figurinha|sticker)\]/i.test(l)).join('; ');
+    if(!memory.listClarifications.length&&memory.nextAction==='Esclarecer o item pendente.')memory.nextAction='';
+  }
   const latestCard=await one("SELECT card_data,created FROM messages WHERE conversation_id=? AND rowid>=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.type') ELSE NULL END='quote' ORDER BY rowid DESC LIMIT 1",id,sessionStart);
   const card=latestCard?parseChatCard(latestCard.card_data):null;
   if(card?.type==='quote'&&card.status!=='approved'&&Number(latestCard!.created)>memory.updatedAt){
@@ -288,7 +295,14 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     return {items,total:candidates.length,checkedAt};
   };
   // This path runs before the one-product prefetch and before any model may hand off.
-  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?planPieces(messages,memory.listClarifications):null;
+  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?planPieces(storedMessages,memory.listClarifications):null;
+  // Old open chats may already have displayed the prices and asked about a
+  // sticker. On a simple acknowledgement, finish the handoff without re-quoting.
+  if(cfg.flowMode==='catalog_handoff'&&staleStickerOnly&&memory.lastOptions.length&&!lines&&/^(?:ok|obg|obrigad[oa]|valeu|blz|beleza|certo|sim|isso|era (?:s[oó] )?(?:isso|a figurinha)|[ée] (?:s[oó] )?(?:isso|uma figurinha))[ !.]*$/i.test(messages.at(-1)?.body.trim()||'')){
+    const body='Vou chamar uma atendente para continuar com você.';
+    memory.nextAction='Continuar com a equipe.';
+    return {body,handoff:true,target,deletedCount,quoteId:'',result:{text:body,nextStep:'',memory,profile,checkedAt:0,previousQuoteId:memory.currentQuoteId,handoff:{reason:'catalogo_listado',summary:'Opções já apresentadas: '+memory.lastOptions.join(', ')+'. '+memory.pending,quoteId:null,messageId:inbound.id}}};
+  }
   if(cfg.flowMode==='catalog_handoff'&&memory.listClarifications?.length&&!lines){
     const missing=memory.listClarifications.join('; ');memory.listClarifications=[];memory.pending='Equipe esclarecer: '+missing;
     const body='Vou chamar a equipe para conferir o que ficou pendente com você.';
@@ -306,29 +320,29 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
       read:async sku=>{const found=await (await client()).product(sku);if(!found)return null;return {...productForQuote(found.item,centerCellPolicy(profile)),at:found.checkedAt};}
     });
     const notes:string[]=[],clarify:string[]=[],catalog:CatalogItem[]=[];
-    for(const [i,r] of lookup.entries()){
-      const label=r.line.label.replace(/[\n*]/g,' ').slice(0,100);
-      const prefix=(i+1)+'. '+label;
-      catalog.push(...r.items.map(p=>({...p,requestLabel:prefix})));
-      if(r.state==='clarify'){clarify.push(r.line.label);notes.push(prefix+' — falta identificar a peça ou o modelo.');}
-      if(r.state==='not_found')notes.push(prefix+' — não localizei uma opção exata.');
-      if(r.state==='unavailable')notes.push(prefix+' — sem opção disponível confirmada.');
-      if(r.state==='unverified')notes.push(prefix+' — não consegui confirmar o valor agora.');
-      if(r.state==='partial')notes.push(prefix+' — há outras opções ainda sem confirmação.');
+    for(const r of lookup){
+      const label=pieceLabel(r.line.label);
+      catalog.push(...r.items.map(p=>lookup.length===1?p:{...p,requestLabel:label}));
+      if(r.state==='clarify')clarify.push(r.line.label);
+      if(r.state==='not_found')notes.push('Não encontrei uma opção para '+label+'.');
+      if(r.state==='unavailable')notes.push('Para '+label+', não encontrei uma opção disponível agora.');
+      if(r.state==='unverified')notes.push('Ainda não consegui confirmar o preço de '+label+'.');
       await audit('catalog',{query:label,items:r.items,total:r.items.length,checkedAt:r.checkedAt});
     }
     memory.introduced=true;memory.lastOptions=[...new Set(catalog.map(p=>p.productId))];mergeProducts(memory,catalog.map(p=>({id:p.productId,name:p.name})));
     const unresolved=lookup.filter(r=>r.state!=='confirmed').map(r=>r.line.label+' ('+r.state+')');
     memory.listClarifications=clarify;memory.pending=unresolved.join('; ');memory.nextAction=clarify.length?'Esclarecer o item pendente.':'Continuar com a equipe.';
-    const follow=clarify.length?'Sobre “'+clarify[0].slice(0,100)+'”: pode confirmar a peça e o modelo completo?':'Vou passar para a equipe continuar com você.';
+    const toClarify=lookup.find(r=>r.state==='clarify');
+    const follow=toClarify?askMissing(toClarify.line):'Vou chamar uma atendente para continuar com você.';
     const closing=[...notes,follow].join('\n');
-    const intro=catalog.length?'Separei os valores por item do seu pedido:':'Conferi seu pedido por item:';
+    const device=lookup.length===1?pieceLabel(lookup[0].line.device):'';
+    const intro=catalog.length?(lookup.length===1?(device?'Para o '+device+', confirmei ':'Confirmei ')+(catalog.length===1?'esta opção:':'estas opções:'):'Separei as opções para as peças que você pediu:'):'Conferi o seu pedido:';
     const result:AgentResult={text:intro,nextStep:closing,memory,profile,checkedAt:Math.min(...lookup.map(r=>r.checkedAt)),previousQuoteId:memory.currentQuoteId,catalog,
-      ...(!clarify.length?{handoff:{reason:catalog.length?'catalogo_listado':'informacao_nao_confirmada',summary:lookup.map(r=>r.line.label+': '+(r.items.map(p=>p.productId+' '+p.name).join(', ')||r.state)).join('; '),quoteId:null,messageId:inbound.id}}:{})};
+      ...(!clarify.length?{handoff:{reason:catalog.length?'catalogo_listado':'informacao_nao_confirmada',summary:lookup.map(r=>r.line.label+': '+((r.items.map(p=>p.productId+' '+p.name).join(', ')||r.state)+(r.state==='partial'?' — conferir as demais opções na loja':''))).join('; '),quoteId:null,messageId:inbound.id}}:{})};
     await active();
     // Keep every pending line visible even when a long order exceeds the channel text limit.
     const split=closing.length>850;
-    const parts:NonNullable<CeciReply['parts']>=catalog.length?catalogMessages(intro,catalog,result.checkedAt,split?'':closing):[];
+    const parts:NonNullable<CeciReply['parts']>=catalog.length?catalogMessages(intro,catalog,result.checkedAt,split?'':closing,true):[];
     if(split||!parts.length){
       let body=catalog.length?'':intro;
       for(const line of [...notes,follow]){if(body.length+line.length+2>3000){parts.push({body});body='';}body+=(body?'\n':'')+line;}
@@ -425,7 +439,7 @@ export async function publishCeciReply(id:string,reply:CeciReply){
       const guard=await getSetting('ceci:routeGuard:'+id),latest=await latestCeciInbound(id);
       if(guard?.messageId===latest?.id){const {inboxBoundary,protectedContact}=await import('./zapi-inbox');const instance=await instanceId(),boundary=await inboxBoundary(instance);if(!boundary||boundary.offline||boundary.epoch!==guard.epoch||await protectedContact(instance,Array.isArray(guard.phones)?guard.phones:[c.phone],id,{knownAt:Number(guard.knownAt||0),dailyDay:typeof guard.dailyDay==='string'?guard.dailyDay:undefined}))throw new Error('CECI_CONTEXT_PROTECTED');}
     }
-    const live=await one("SELECT status,(SELECT MAX(rowid) FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0) AS seq,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount FROM conversations WHERE id=?",id,id,id);
+    const live=await one("SELECT status,(SELECT MAX(rowid) FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND author_id!='whatsapp-social') AS seq,(SELECT COUNT(*) FROM messages WHERE conversation_id=? AND deleted_at>0) AS deletedCount FROM conversations WHERE id=?",id,id,id);
     if(live?.status!=='bot')throw new Error('CECI_STOPPED');
     if(Number(live.seq)!==reply.target||Number(live.deletedCount)!==reply.deletedCount)throw new Error('CECI_SUPERSEDED');
   };

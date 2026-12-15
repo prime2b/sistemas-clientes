@@ -51,9 +51,18 @@ export async function POST(request:Request){
   const daily=!holiday&&(await sessionPolicy()).mode==='daily';
   let c=await core.one("SELECT * FROM conversations WHERE (phone=? OR phone=?) AND channel='whatsapp_web' ORDER BY updated DESC LIMIT 1",phone,alias||phone);
   if(c&&c.phone!==phone){await core.run('UPDATE conversations SET phone=? WHERE id=?',phone,c.id);c.phone=phone;}
-  const text=typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
+  const captionedSticker=attachment?.media.kind==='sticker'&&!!attachment.media.caption;
+  const text=captionedSticker?attachment!.media.caption:typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
   const media=attachment?await rememberIncomingMedia(id,attachment):undefined;
   const archive=()=>{if(attachment?.source)waitUntil(archiveIncomingMedia(id));};
+  // A decorative inbound belongs in the operator's timeline, but it must
+  // neither supersede a quotation in flight nor claim the contact for a human.
+  if(fresh&&!holiday&&p.fromMe===false&&media?.kind==='sticker'&&!media.caption?.trim()&&!text){
+    const cid=c?.id||crypto.randomUUID();
+    if(!c)await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||p.senderName||phone).slice(0,100),phone,'whatsapp_web','human',Date.now());
+    await core.addMessage(cid,'user',mediaBody(media),'received',id,undefined,{id:'whatsapp-social',name:''},undefined,media);
+    archive();return ok();
+  }
   if(daily){await routeDailyInbound({c,phone,alias,instance,epoch:Number(boundary?.epoch||0),moment,fresh,own,fromCustomer:p.fromMe===false,text,media,audio:media?.kind==='audio'&&!!attachment?.source,messageId:id,name:String(p.chatName||(!own?p.senderName:'')||phone),photo:String(p.senderPhoto||p.photo||''),archive,defer:waitUntil});return ok();}
   const [cfg,incident,manualPause]=await Promise.all([core.config(),productionIncident(),core.getSetting('ceci:manualPause')]);
   const canRun=!holiday&&fresh&&p.fromMe===false&&await activateCeciForInbound(cfg);
@@ -76,8 +85,8 @@ export async function POST(request:Request){
   // reply, clear ownership or reopen a completed conversation.
   const late=!!c&&(!fresh||!!moment&&moment<Number(lastInteraction?.at||0)-60000);
   if(late){if(own&&moment&&moment<=now+60_000&&now-moment<24*60*60_000){const [lastReply,released]=await Promise.all([core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('assistant','agent')",c!.id),core.getSetting('zapi:released:'+c!.id)]);if(moment>=Number(lastReply?.at||0)&&released?.epoch!==boundary?.epoch){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?) WHERE id=? AND status='bot'",moment,c!.id);}}await core.addMessage(c!.id,'note','Mensagem anterior do WhatsApp ('+(own?'equipe':'cliente')+'): '+(media?mediaBody(media):text||'[Mídia]'),'saved',id,undefined,undefined,undefined,media);archive();return ok();}
-  const eligible=canRun&&(audio||!!text&&!media)&&!protectedChat;
-  const holidayNewBot=!!holiday&&fresh&&p.fromMe===false&&(audio||!!text&&!media)&&!protectedChat;
+  const eligible=canRun&&(audio||!!text&&(!media||captionedSticker))&&!protectedChat;
+  const holidayNewBot=!!holiday&&fresh&&p.fromMe===false&&(audio||!!text&&(!media||captionedSticker))&&!protectedChat;
   const isNew=!c;
   if(audio&&media&&openingRequired)media.openingGuard=true;
   if(!c){const cid=crypto.randomUUID();await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||(!own?p.senderName:'')||phone).slice(0,100),phone,'whatsapp_web',eligible||holidayNewBot?'bot':'human',Date.now());c=await core.one('SELECT * FROM conversations WHERE id=?',cid);}
@@ -109,7 +118,7 @@ export async function POST(request:Request){
   if(restarted&&!untouched&&!technical)await core.beginCeciSession(cid,id);
   const photo=String(p.senderPhoto||p.photo||'');try{const url=new URL(photo);if(url.protocol==='https:'&&/(^|\.)(whatsapp\.net|fbcdn\.net|z-api\.io)$/.test(url.hostname))await core.setting('chatAvatar:'+cid,{url:url.href,at:Date.now()});}catch{}
   if(!eligible){
-   const reason=protectedByHistory||!fresh?'Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.':ambiguous?'Contexto anterior não confirmado. A equipe mantém o atendimento até uma nova solicitação clara.':(media&&!audio||!text&&!audio)?'Mídia recebida; necessário atendimento humano.':incident?'Encaminhamento para a equipe: '+incident.message:'';
+   const reason=protectedByHistory||!fresh?'Conversa existente ou mensagem anterior à preparação do WhatsApp. Atendimento preservado para a equipe.':ambiguous?'Contexto anterior não confirmado. A equipe mantém o atendimento até uma nova solicitação clara.':(media&&!audio&&!captionedSticker||!text&&!audio)?'Mídia recebida; necessário atendimento humano.':incident?'Encaminhamento para a equipe: '+incident.message:'';
    if(reason)await core.addMessage(cid,'note',reason,'saved',(ambiguous&&!protectedByHistory&&fresh?'zapi-context-':incident&&reason==='Encaminhamento para a equipe: '+incident.message&&c!.status==='bot'?'zapi-hold-':'zapi-human-')+cid+'-'+(incident&&reason==='Encaminhamento para a equipe: '+incident.message?'incident-'+incident.at:(media||!text)?'media':String(boundary?.epoch||0)));
    else if(c!.status==='bot'&&fresh&&p.fromMe===false&&!canRun)await core.addMessage(cid,'note','Atendimento automático temporariamente indisponível. A Ceci retomará em uma nova mensagem elegível quando estiver ativa.','saved','zapi-hold-'+cid+'-availability-'+id);
    else if(manualPause)await core.addMessage(cid,'note','A Ceci está pausada. Ative-a para responder às próximas mensagens ou assuma o atendimento.','saved','zapi-pause-'+cid);

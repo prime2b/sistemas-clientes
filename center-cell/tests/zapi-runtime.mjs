@@ -252,6 +252,15 @@ assert.equal((await (await saveClosure({...closure,enabled:false})).json()).holi
 const daily=await import('../lib/server/daily-inbox.ts'),dailyDates=await import('../lib/ceci-session-policy.ts');
 const setMode=mode=>manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:adminHeaders,body:JSON.stringify({action:'sessionPolicy',mode})}));assert.equal((await (await setMode('daily')).json()).sessionPolicy.mode,'daily');
 assert.equal(dailyDates.businessDay(Date.parse('2026-12-08T02:59:59Z')),'2026-12-07');assert.equal(dailyDates.businessDay(Date.parse('2026-12-08T03:00:00Z')),'2026-12-08');
+// A decorative sticker must remain visible in the inbox without moving the
+// quote's target, emitting a handoff or dispatching a fallback.
+const reactionPhone='5517988880634',reactionId=crypto.randomUUID();
+await core.run("INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,'whatsapp_web','bot',?)",reactionId,'Sticker fixture',reactionPhone,Date.now());
+await core.addMessage(reactionId,'user','Frontal A34');const beforeReaction=await core.latestCeciInbound(reactionId),reactionSent=sends.length;
+await event(received({phone:reactionPhone,text:undefined,sticker:{mimeType:'image/webp'}}));await Promise.all(globalThis.__zapiTasks.splice(0));
+assert.equal((await core.latestCeciInbound(reactionId)).seq,beforeReaction.seq);assert.equal(sends.length,reactionSent);
+assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',reactionId)).status,'bot');
+assert.equal((await core.one("SELECT body FROM messages WHERE conversation_id=? AND author_id='whatsapp-social'",reactionId)).body,'[Figurinha]');
 const yesterday=holidayDates.holidayTimestamp(dailyDates.businessDay(Date.now()-86400000)+'T23:59'),today=dailyDates.businessDay(Date.now());
 async function seedOwner(number,at,body='Atendimento humano anterior'){const id=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,status,assigned,assigned_user_id,claimed_at,updated,last_inbound) VALUES(?,'Cliente diário',?,'whatsapp_web','human','Fixture','fixture-owner',?,?,?)",id,number,at,at,at);const mid=await core.addMessage(id,'agent',body);await core.run('UPDATE messages SET created=? WHERE id=?',at,mid);await core.run('UPDATE conversations SET updated=? WHERE id=?',at,id);return id;}
 const dailyPhone='5517988880030',oldOwner=await seedOwner(dailyPhone,yesterday,'PEDIDO_ONTEM_NAO_USAR');await core.setting('ceci:memory:'+oldOwner,{cart:[{productId:123,quantity:2}],lastOptions:[],currentQuoteId:'old_quote',facts:[],products:[],pending:'pedido antigo',nextAction:'',introduced:true,updatedAt:yesterday});await inlet.protectObservedHumanContact(instance,[dailyPhone],yesterday);

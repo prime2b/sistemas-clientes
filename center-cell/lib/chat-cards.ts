@@ -18,7 +18,7 @@ export function productMessage(intro:string,items:ProductOption[],checkedAt:numb
   return {body,card};
 }
 /** List every matched SKU; chunk so each WhatsApp message stays below its text limit. */
-export function catalogMessages(intro:string,items:CatalogItem[],checkedAt:number,closing=''){
+export function catalogMessages(intro:string,items:CatalogItem[],checkedAt:number,closing='',concise=false){
   if(!items.length||items.some(item=>!Number.isSafeInteger(item.productId)||!item.name||
     (item.status==='available'&&(!Number.isSafeInteger(item.unitCents)||Number(item.unitCents)<=0||!Number.isFinite(item.stock)||Number(item.stock)<=0))))throw new Error('UNVERIFIED_CATALOG_OPTIONS');
   const chunks:CatalogItem[][]=[];
@@ -28,7 +28,7 @@ export function catalogMessages(intro:string,items:CatalogItem[],checkedAt:numbe
     const tail=index===chunks.length-1?closing:'';
     const card:CatalogCard={type:'catalog',intro:heading,closing:tail||undefined,checkedAt,part:index+1,parts:chunks.length,total:items.length,items:chunk};
     const lines=chunk.map((item,i)=>`${item.requestLabel&&item.requestLabel!==chunk[i-1]?.requestLabel?item.requestLabel+'\n':''}${item.name}\nCód. ${item.productId} · ${item.status==='available'?`Disponível · ${brl(item.unitCents!)} un.`:item.status==='unavailable'?'Indisponível no momento':'Valor ou estoque não confirmado'}`);
-    const body=[heading,...lines,index===chunks.length-1?`Encontrei ${items.length} ${items.length===1?'produto':'produtos'} no catálogo. Conferi os preços e o estoque das opções confirmadas. Os produtos ainda não estão reservados.`:'',tail].filter(Boolean).join('\n\n');
+    const body=[heading,...lines,!concise&&index===chunks.length-1?`Encontrei ${items.length} ${items.length===1?'produto':'produtos'} no catálogo. Conferi os preços e o estoque das opções confirmadas. Os produtos ainda não estão reservados.`:'',tail].filter(Boolean).join('\n\n');
     if(body.length>4000)throw new Error('MESSAGE_TOO_LONG');
     return {body,card};
   });

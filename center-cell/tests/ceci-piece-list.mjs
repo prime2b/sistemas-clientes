@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {planPieces,exactLineMatch,resolvePieces} from '../lib/server/ceci-piece-list.ts';
+import {planPieces,exactLineMatch,resolvePieces,askMissing,purchaseText} from '../lib/server/ceci-piece-list.ts';
 import {matchesCatalogRequest} from '../lib/server/ceci-catalog.ts';
 const plan=(...texts)=>planPieces(texts.map(body=>({role:'user',body})));
 for(const sep of [', ',' e ',' + ','+','; ','\n',' / ',' ']){const rows=plan('Tela iPhone 12'+sep+'bateria iPhone 12');assert.equal(rows?.length,2,sep);assert.deepEqual(rows.map(r=>r.family),['screen','battery']);}
@@ -16,3 +16,10 @@ const read=[];const rows=await resolvePieces(ten,{active:async()=>{},deadline:Da
 assert.equal(read.length,10);assert.equal(rows.length,10);assert.equal(rows.filter(r=>r.state==='confirmed').length,7);assert.deepEqual(rows[0].items.map(i=>i.unitCents),[17335]);for(const i of [2,3,4])assert.equal(rows[i].state,'unverified');
 console.log('PASS list parsing, repeated model, shared model, consecutive messages, qualifiers, cross-brand and cross-category exclusion, missing model, 10 SKUs, stale/wrong/failed live reads');
 const tech=plan('OLED iPhone 12, bateria XR')[0];assert.equal(exactLineMatch(tech,'FRONTAL IPHONE 12 LCD',1),false);assert.equal(exactLineMatch(tech,'FRONTAL IPHONE 12 OLED',1),true);
+
+assert.deepEqual(plan('[Figurinha]','Frontal A34','Vcs tem?').map(p=>p.family),['screen']);
+assert.equal(plan('[FiGuRiNhA]'),null);assert.equal(purchaseText('[Sticker] Bateria XR'),'Bateria XR');
+assert.equal(purchaseText('capinha com figurinha do A34'),'capinha com figurinha do A34');
+const stickerList=plan('[Figurinha]','frontal A34','bateria');assert.equal(stickerList.length,2);
+assert.equal(askMissing(stickerList[1]),'Para qual modelo você precisa da bateria?');
+assert.equal(planPieces([{role:'user',body:'A34'}],['[figurinha]','bateria'])[0].family,'battery');

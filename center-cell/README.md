@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 107.
-- Commit de origem: `bd82282bf624194fa4adc1aa1f358d6c8376a8a1`.
+- Sites: versão 108.
+- Commit de origem: `0733ebe9ccd5fd48a93dd0c1cd27b0190624f3ed`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Mensagens e cotações
+
+A versão 108 mantém figurinhas sem legenda no histórico da equipe e fora da cotação. Opções de uma mesma peça com preço confirmado são apresentadas juntas. A equipe recebe as pendências de conferência e a Ceci só pede dados que faltam de um item real.
 
 ## Desempenho em picos de atendimento
 
