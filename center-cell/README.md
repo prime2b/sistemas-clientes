@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 110.
-- Commit de origem: `9a51414b8021be8c00901830f23eb029841ce44b`.
+- Sites: versão 111.
+- Commit de origem: `fc2e563cd9ecfbb70c4041e7cfac52a03f06ca5f`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Novas cotações enquanto a equipe não assumiu
+
+No fluxo diário, uma nova pergunta sobre outra peça reabre a consulta ao catálogo após um encaminhamento comercial sem responsável. A Ceci reconhece campainha, inclusive a grafia campanhia, e diferencia o alto-falante externo do auricular. O preço é confirmado por SKU. Agradecimentos, fechamento da compra e atendimento humano efetivo permanecem com a equipe. Não há disparos retroativos. A versão 110 permanece como checkpoint.
 
 ## Consulta de frontais Samsung Galaxy
 

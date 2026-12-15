@@ -19,7 +19,7 @@ export type AgentPorts={
   history:(query:string)=>Promise<AgentMessage[]>;
 };
 export type AgentCheckpoint={input:Output[];memory:CeciMemory;context:AssistantContext;draft?:QuoteDraft;products?:ProductOption[];catalog?:CatalogItem[];catalogQuery?:string;checkedAt:number;hasCurrentConsultation:boolean;step:number;evidence:AgentMessage[]};
-export type AgentResult={text:string;nextStep:string;memory:CeciMemory;profile:AssistantContext['profile'];draft?:QuoteDraft;products?:ProductOption[];catalog?:CatalogItem[];checkedAt:number;previousQuoteId:string;handoff?:{reason:string;summary:string;quoteId:string|null;messageId:string}};
+export type AgentResult={catalogContinuation?:boolean;text:string;nextStep:string;memory:CeciMemory;profile:AssistantContext['profile'];draft?:QuoteDraft;products?:ProductOption[];catalog?:CatalogItem[];checkedAt:number;previousQuoteId:string;handoff?:{reason:string;summary:string;quoteId:string|null;messageId:string}};
 export async function runCeciAgent(args:{config:AssistantConfig;context:AssistantContext;memory:CeciMemory;messages:AgentMessage[];quotePresentedAt:number;ports:AgentPorts;checkpoint?:AgentCheckpoint;representedProducts?:number[];initialCandidates?:{busca:string;items:KnownProduct[];count:number}[];initialCatalog?:{query:string;items:CatalogItem[];checkedAt:number};dailyCatalog?:boolean}):Promise<AgentResult>{
   const {ports,config}=args;
   const resumed=args.checkpoint;
@@ -62,6 +62,7 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
     memory.lastOptions=available.map(p=>p.productId);
     memory.pending='Equipe confirmar escolha e quantidade e montar o orçamento final.';memory.nextAction='Aguardar atendente na central compartilhada.';
     const reply=finish(available.length?'Estas são as opções disponíveis para o que você pediu:':(pending.length||original.some(p=>p.status==='unconfirmed'))?'Não consegui confirmar os valores e a disponibilidade agora. A equipe vai conferir com você.':original.length?'As opções que conferi para esse modelo estão sem estoque no momento. Vou chamar uma atendente para conferir com você.':'Não localizei essa peça pelo modelo informado no catálogo. Vou chamar uma atendente para conferir com você.',available.length?(pending.length?'A equipe também vai conferir '+pending.join('; ')+'. ':'')+'Vou passar para a equipe continuar com você.':'',undefined);
+    reply.catalogContinuation=true;
     reply.handoff={reason:available.length?'catalogo_listado':'informacao_nao_confirmada',summary:'Pedido consultado: '+query+'. Produtos confirmados apresentados: '+available.map(p=>p.productId+' — '+p.name).join('; ')+'. Informações já fornecidas pelo cliente: '+args.messages.filter(m=>m.role==='user').slice(-8).map(m=>m.body).join(' | ')+'. A equipe continuará escolha, quantidade, orçamento e compra.',quoteId:null,messageId:latestUser!.id};
     return reply;
   };

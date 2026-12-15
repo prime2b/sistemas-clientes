@@ -2,9 +2,10 @@
 // the number of tool calls a dialogue model happens to produce.
 export type PieceLine={label:string; family:string; device:string; qualifiers:string[]; sku?:number; unclear?:boolean; modelChoices?:string[]};
 const fold=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-const clean=(s:string)=>fold(s).replace(/\b([cs])\s*\/\s*(?:aro|a)\b/g,(_,side)=>side==='c'?'com aro':'sem aro').replace(/\b(?:ip|iph)\s*(?=\d|xr\b|xs\b)/g,'iphone ').replace(/\b(?:batt?|bat)\b/g,'bateria').replace(/\b(iphone\s*\d{1,2})\s*(?:pm|promax)\b/g,'$1 pro max').replace(/\b(pro)\s*max\b/g,'pro max').replace(/([a-z0-9])\+(?=\s|$)/g,'$1 plus').replace(/[^a-z0-9]+/g,' ').trim();
+const audioWords=(s:string)=>s.replace(/\bcamp(?:anhia|aninha|ainia|a[ií]nha)s?\b/g,'campainha').replace(/\bauto[ -]+falantes?\b/g,'alto falante').replace(/\bviva[ -]+voz\b/g,'externo');
+const clean=(s:string)=>audioWords(fold(s)).replace(/\b([cs])\s*\/\s*(?:aro|a)\b/g,(_,side)=>side==='c'?'com aro':'sem aro').replace(/\b(?:ip|iph)\s*(?=\d|xr\b|xs\b)/g,'iphone ').replace(/\b(?:batt?|bat)\b/g,'bateria').replace(/\b(iphone\s*\d{1,2})\s*(?:pm|promax)\b/g,'$1 pro max').replace(/\b(pro)\s*max\b/g,'pro max').replace(/([a-z0-9])\+(?=\s|$)/g,'$1 plus').replace(/[^a-z0-9]+/g,' ').trim();
 const families:Record<string,string>={
- camera:'cameras?|cam|selfie',lens:'lentes?',film:'peliculas?',case:'capinhas?|capas?',frame:'aros?|chassis|carcacas?',flex:'flex(?:ivel)?',connector:'conectores?|conector|docks?|placas? de carga|subplacas?|centro de carga',speaker:'alto[ -]?falantes?|falantes?|campainhas?|buzzer|auricular|speaker',mic:'microfones?',battery:'baterias?|battery',screen:'telas?|frontais|frontal|displays?|modulos?|lcd|oled|amoled|incell|touchscreen',cover:'tampas?|vidro traseiro',cable:'cabos?',charger:'carregadores?|carregador|fonte',adapter:'adaptadores?|adaptador',button:'botoes|botao',kit:'kits?|chaves?',adhesive:'colas?|adesivos?',vibrator:'vibra(?:call|dor)',sensor:'sensores?|sensor',tray:'gavetas?'};
+ camera:'cameras?|cam|selfie',lens:'lentes?',film:'peliculas?',case:'capinhas?|capas?',frame:'aros?|chassis|carcacas?',flex:'flex(?:ivel)?',connector:'conectores?|conector|docks?|placas? de carga|subplacas?|centro de carga',speaker:'alto[ -]?falantes?|falantes?|campainhas?|buzzer|auricular|speaker|loudspeaker|ringer|earpiece',mic:'microfones?',battery:'baterias?|battery',screen:'telas?|frontais|frontal|displays?|modulos?|lcd|oled|amoled|incell|touchscreen',cover:'tampas?|vidro traseiro',cable:'cabos?',charger:'carregadores?|carregador|fonte',adapter:'adaptadores?|adaptador',button:'botoes|botao',kit:'kits?|chaves?',adhesive:'colas?|adesivos?',vibrator:'vibra(?:call|dor)',sensor:'sensores?|sensor',tray:'gavetas?'};
 const noun=Object.values(families).join('|')+'|bat|batt';
 const familyMatchers=Object.entries(families).map(([key,pattern])=>[key,new RegExp('\\b(?:'+pattern+')\\b')] as const);
 function family(s:string){let idx=Infinity,key='';for(const [k,re] of familyMatchers){const m=re.exec(s);if(m&&m.index<idx){idx=m.index;key=k;}}return key;}
@@ -17,7 +18,7 @@ function deviceMatch(q:string,name:string){
  // A shared SKU can list the second Apple variant without repeating “iPhone”.
  return /iphone/.test(wanted)&&/iphone/i.test(name)&&name.split('/').slice(1).some(p=>/^\s*(1\d|[6-9]|x[rs]?)(?:\s|$)/i.test(p)&&devices('iphone '+p)[0]&&canonicalDevice(devices('iphone '+p)[0])===wanted);
 }
-const stop=new Set('consultar confirmar ver veja seguinte cotem cotem teria lista destes desse dessa desses quero sao da pra por gentileza vai custa ta esta estao custando pode podem cotar cotacao desses destas dessa desse destas destes delas deles precisando lista lista: obrigada obg pf pfv p favor favorzinho vc vcs queria quanto peco manda mande enviar manda me diz dizer saber gostaria passar cotacoes obrigado teria teriam voces haveria manha tarde noite oi ola bom boa dia tarde noite tudo bem favor por gostaria quero preciso valor valores preco precos custa quanto custa custam cotacao orcamento cotar orcar me passa passar manda mandar tem teria voces voce qual quais queria saber consegue consegue ver para do da dos das de no na as os o a e com um uma duas dois tres unidades unidade pecas peca tambem meu minha esses estas seguintes seguinte por gentileza quanto fica fico sao saem sai ai obrigado obrigada'.split(' '));
+const stop=new Set('pro pros consultar confirmar ver veja seguinte cotem cotem teria lista destes desse dessa desses quero sao da pra por gentileza vai custa ta esta estao custando pode podem cotar cotacao desses destas dessa desse destas destes delas deles precisando lista lista: obrigada obg pf pfv p favor favorzinho vc vcs queria quanto peco manda mande enviar manda me diz dizer saber gostaria passar cotacoes obrigado teria teriam voces haveria manha tarde noite oi ola bom boa dia tarde noite tudo bem favor por gostaria quero preciso valor valores preco precos custa quanto custa custam cotacao orcamento cotar orcar me passa passar manda mandar tem teria voces voce qual quais queria saber consegue consegue ver para do da dos das de no na as os o a e com um uma duas dois tres unidades unidade pecas peca tambem meu minha esses estas seguintes seguinte por gentileza quanto fica fico sao saem sai ai obrigado obrigada'.split(' '));
 function sourceLine(s:string):PieceLine{
  const label=s.trim().replace(/^[•*\-\s]+|^\d+[.)]\s*/,'').trim();
  const normalized=clean(label).replace(/\bs aro\b/g,'sem aro').replace(/\bc aro\b/g,'com aro'),f=family(normalized),ds=devices(label),device=ds[0]||'';
@@ -28,7 +29,7 @@ function sourceLine(s:string):PieceLine{
  rest=rest.replace(/\b(sem|com)\s+aro\b/g,'$1aro').replace(/\btipo c\b/g,'tipoc');
  const qualifiers=rest.split(/\s+/).filter(w=>w&&!stop.has(w));
  // Never let a part name that also denotes a specification become just a wide category.
- const subtype=/\b(amoled|oled|lcd|incell|auricular|buzzer|campainha|selfie|microfone|veicular|silicone|ceramica)\b/g;
+ const subtype=/\b(amoled|oled|lcd|incell|auricular|earpiece|loudspeaker|ringer|buzzer|campainha|selfie|microfone|veicular|silicone|ceramica)\b/g;
  for(const m of normalized.matchAll(subtype))if(!qualifiers.includes(m[1]))qualifiers.push(m[1]);
  const generic=['cable','charger','adapter','kit'].includes(f)&&/\b(?:usb|iphone|lightning|tipo c|type c|precisao)\b/.test(normalized);
  const partCode=f==='battery'&&qualifiers.some(w=>/^(?:bn|bm|blp|eb)[a-z0-9]*\d[a-z0-9]*$/i.test(w));
@@ -52,7 +53,13 @@ export function exactLineMatch(line:PieceLine,name:string,id:number){
  const normalized=clean(name).replace(/\bs\s+aro\b/g,'sem aro').replace(/\bc\s+aro\b/g,'com aro');
  if(family(normalized)!==line.family||line.device&&!deviceMatch(line.device,name))return false;
  const words=' '+normalized.replace(/\b(sem|com) aro\b/g,'$1aro').replace(/\b(?:tipo|type) c\b/g,'tipoc')+' ';
- const aliases:Record<string,string[]>={selfie:['camera frontal'],frontal:line.family==='camera'?['selfie']:[],buzzer:['campainha'],campainha:['buzzer'],iphone:['apple'],tipoc:['usb c','type c']};
+ if(line.family==='speaker'){
+  const ear=/\b(?:auricular|earpiece|interno)\b/,external=/\b(?:campainhas?|buzzer|extern[oa]|loudspeaker|ringer)\b/;
+  if(ear.test(normalized)&&!ear.test(clean(line.label)))return false;
+  if(external.test(clean(line.label))&&!external.test(normalized))return false;
+ }
+ const audioAliases=['buzzer','campainha','campainhas','externo','externa','loudspeaker','ringer'];
+ const aliases:Record<string,string[]>={earpiece:['auricular','interno'],auricular:['earpiece','interno'],interno:['earpiece','auricular'],loudspeaker:audioAliases,ringer:audioAliases,externo:audioAliases,externa:audioAliases,selfie:['camera frontal'],frontal:line.family==='camera'?['selfie']:[],buzzer:audioAliases,campainha:audioAliases,iphone:['apple'],tipoc:['usb c','type c']};
  return line.qualifiers.every(w=>line.family==='screen'&&galaxyModel(line.device)&&/^[45]g$/.test(w)?galaxyNetworkMatches(line.device,name,w):[w,...(aliases[w]||[])].some(token=>words.includes(' '+token+' ')));
 }
 export function indexHints(line:PieceLine):string[]{
@@ -77,7 +84,7 @@ export function askMissing(line:PieceLine){
 }
 type PieceMessage={role:string;body:string;card_data?:string};
 function parseGroup(input:string):PieceLine[]{
- const f=fold(input).replace(/\b(telas?|frontal|display)\s+(baterias?)\b/g,'$1 e $2');
+ const f=audioWords(fold(input)).replace(/\b(telas?|frontal|display)\s+(baterias?)\b/g,'$1 e $2');
  const joiner=new RegExp('\\s+(?:e|mais|ou)\\s+(?=(?:(?:a|o|da|do|de|para|uma?|duas?|dois|\\d+x?)\\s+)?(?:'+noun+'|iphone|samsung|galaxy|moto|redmi|poco|itel|note|[asmg]\\d|\\d{1,2}\\b))','gi');
  return f.split(/[\n;]+/).flatMap(chunk=>{
   const header=/^\s*(.{1,42}):\s*(.+)$/.exec(chunk);
@@ -103,6 +110,15 @@ const greeting=/^(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|td bem|vcs tem|v
 const justDevice=(r:PieceLine)=>!!r.device&&!r.family&&!r.sku&&devices(r.label).length===1&&r.qualifiers.every(w=>['modelo','aparelho','eh','essa','esse','os','ambos','ambas','4g','5g'].includes(w));
 const justPart=(r:PieceLine)=>!!r.family&&!r.device&&!r.sku&&!!r.unclear;
 const normalizedRows=(rows:PieceLine[])=>rows.filter(r=>!greeting.test(clean(r.label)));
+// Only independent price inquiries may temporarily leave the unclaimed sales queue.
+export function catalogFollowupLines(body:string):PieceLine[]|null{
+ const text=purchaseText(body);
+ if(!text||/\b(?:atendente|atendimento humano|pessoa|equipe|garantia|troca|defeito|problema|reclamacao|devolucao|estorno|nao|confirmo|fechado|fico com|vou levar|pode mandar|manda entregar|separ\w*|reserv\w*|compr\w*|pedid[oa]s?|entreg\w*|retir\w*|pag\w*|pix|frete|boleto|comprovante|desconto|essa|esse|essas|esses|aquela|aquele|primeir[ao]|segund[ao])\b/.test(clean(text)))return null;
+ const value=clean(text);
+ if(/\b(?:manda|mandar|traz|trazer|envi[ae]|enviar|levar|fecha|fechar|confirma|confirmar)\b/.test(value)&&!/\b(?:precos?|valor(?:es)?|cotacao|orcamento|opcoes|disponibilidade|lista)\b/.test(value))return null;
+ const rows=normalizedRows(parseGroup(text));
+ return rows.length&&rows.every(r=>r.sku||r.family&&(r.device||!r.qualifiers.length))?distinct(rows):null;
+}
 const distinct=(rows:PieceLine[])=>[...new Map(rows.map(r=>[JSON.stringify([r.family,canonicalDevice(r.device),r.qualifiers,r.sku,r.unclear?clean(r.label):'']),r])).values()];
 function collecting(m:PieceMessage){
  if(m.role!=='assistant'||m.card_data||!m.body.includes('?')||m.body.length>650)return false;
@@ -206,7 +222,7 @@ export function planPieces(messages:PieceMessage[],pending:string[]=[]):PieceLin
  // (“Vcs tem?”) is one request, even if it arrived in several bubbles.
  const last=clean(purchaseText(turn.at(-1)?.body||''));
  const availability=/^(?:(?:vc|vcs|voce|voces) )?(?:tem|teria|teriam|tem disponivel|tem ai)$/;
- const single=lines.length===1&&!lines[0].unclear&&(raw.trim()!==input||turn.length>1&&availability.test(last));
+ const single=lines.length===1&&!lines[0].unclear&&(raw.trim()!==input||turn.length>1&&availability.test(last)||lines[0].family==='speaker'&&!!catalogFollowupLines(input));
  if(!single&&!(lines.length>=2&&lines.some(l=>l.family||l.sku)))return null;
  return [...new Map(lines.map(l=>[JSON.stringify([l.family,l.device,l.qualifiers,l.sku,l.unclear?l.label:'']),l])).values()];
 }

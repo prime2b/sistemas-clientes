@@ -1,4 +1,4 @@
-import {planPieces,resolvePieces,indexHints,purchaseText,pieceLabel,askMissing} from './ceci-piece-list';
+import {planPieces,catalogFollowupLines,resolvePieces,indexHints,purchaseText,pieceLabel,askMissing} from './ceci-piece-list';
 import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
@@ -236,8 +236,8 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
   const sessionStart=Number(session?.firstSeq||0);const dailyCatalog=!!session?.day&&(await (await import('./daily-inbox')).sessionPolicy()).mode==='daily';
-  const history=await all("SELECT id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
-  const storedMessages=history.reverse() as {id:string;role:string;body:string;created:number}[];
+  const history=await all("SELECT rowid AS seq,id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const storedMessages=history.reverse() as {seq:number;id:string;role:string;body:string;created:number}[];
   const messages=storedMessages.flatMap(m=>{if(m.role!=='user')return [m];const body=purchaseText(m.body);return body?[{...m,body}]:[];});
   const {dailyGreeting}=await import('../ceci-session-policy');const newGreeting=dailyCatalog&&messages.length>0&&messages.length<=4&&messages.every(m=>m.role==='user'&&dailyGreeting(m.body));
   const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&(openingGreeting(messages)||newGreeting);
@@ -295,7 +295,12 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     return {items,total:candidates.length,checkedAt};
   };
   // This path runs before the one-product prefetch and before any model may hand off.
-  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?planPieces(storedMessages,memory.listClarifications):null;
+  // After a catalog handoff, handle only the new price requests since the last answer.
+  const afterQueue=Number(session?.catalogSince||0);
+  const followupTurn=afterQueue?storedMessages.slice(storedMessages.findLastIndex(m=>m.role!=='user')+1).filter(m=>m.seq>afterQueue):[];
+  const followup=followupTurn.length&&!memory.listClarifications?.length&&catalogFollowupLines(followupTurn.at(-1)!.body)
+    ?catalogFollowupLines(followupTurn.filter(m=>catalogFollowupLines(m.body)).map(m=>m.body).join('\n')):null;
+  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?(followup||planPieces(storedMessages,memory.listClarifications)):null;
   // Old open chats may already have displayed the prices and asked about a
   // sticker. On a simple acknowledgement, finish the handoff without re-quoting.
   if(cfg.flowMode==='catalog_handoff'&&staleStickerOnly&&memory.lastOptions.length&&!lines&&/^(?:ok|obg|obrigad[oa]|valeu|blz|beleza|certo|sim|isso|era (?:s[oó] )?(?:isso|a figurinha)|[ée] (?:s[oó] )?(?:isso|uma figurinha))[ !.]*$/i.test(messages.at(-1)?.body.trim()||'')){
@@ -334,11 +339,11 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     memory.listClarifications=clarify;memory.pending=unresolved.join('; ');memory.nextAction=clarify.length?'Esclarecer o item pendente.':'Continuar com a equipe.';
     const toClarify=lookup.find(r=>r.state==='clarify');
     const jointModelQuestion=lookup.length>1&&lookup.every(r=>r.state==='clarify'&&r.line.family&&!r.line.device&&!r.line.modelChoices?.length);
-    const follow=jointModelQuestion?'Essas peças são para qual modelo? Se forem para aparelhos diferentes, me diga o modelo de cada uma.':toClarify?askMissing(toClarify.line):'Vou chamar uma atendente para continuar com você.';
-    const closing=[...notes,follow].join('\n');
+    const follow=jointModelQuestion?'Essas peças são para qual modelo? Se forem para aparelhos diferentes, me diga o modelo de cada uma.':toClarify?askMissing(toClarify.line):followup?'':'Vou chamar uma atendente para continuar com você.';
+    const closing=[...notes,follow].filter(Boolean).join('\n');
     const device=lookup.length===1?pieceLabel(lookup[0].line.device):'';
     const intro=catalog.length?(lookup.length===1?(device?'Para o '+device+', confirmei ':'Confirmei ')+(catalog.length===1?'esta opção:':'estas opções:'):'Separei as opções para as peças que você pediu:'):notes.length?'Conferi o seu pedido:':'';
-    const result:AgentResult={text:intro,nextStep:closing,memory,profile,checkedAt:Math.min(...lookup.map(r=>r.checkedAt)),previousQuoteId:memory.currentQuoteId,catalog,
+    const result:AgentResult={catalogContinuation:true,text:intro,nextStep:closing,memory,profile,checkedAt:Math.min(...lookup.map(r=>r.checkedAt)),previousQuoteId:memory.currentQuoteId,catalog,
       ...(!clarify.length?{handoff:{reason:catalog.length?'catalogo_listado':'informacao_nao_confirmada',summary:lookup.map(r=>r.line.label+': '+((r.items.map(p=>p.productId+' '+p.name).join(', ')||r.state)+(r.state==='partial'?' — conferir as demais opções na loja':''))).join('; '),quoteId:null,messageId:inbound.id}}:{})};
     await active();
     // Keep every pending line visible even when a long order exceeds the channel text limit.
@@ -346,7 +351,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     const parts:NonNullable<CeciReply['parts']>=catalog.length?catalogMessages(intro,catalog,result.checkedAt,split?'':closing,true):[];
     if(split||!parts.length){
       let body=catalog.length?'':intro;
-      for(const line of [...notes,follow]){if(body.length+line.length+2>3000){parts.push({body});body='';}body+=(body?'\n':'')+line;}
+      for(const line of [...notes,follow].filter(Boolean)){if(body.length+line.length+2>3000){parts.push({body});body='';}body+=(body?'\n':'')+line;}
       if(body)parts.push({body});
     }
     return {...parts[0],parts,handoff:!!result.handoff,target,result,quoteId:'',deletedCount};
@@ -476,12 +481,20 @@ export async function publishCeciReply(id:string,reply:CeciReply){
     const operation=await config();
     const queued=operation.sharedInbox&&operation.handoffAssignment==='manual';
     const attendant=simulation||queued?'a equipe':await routeToAttendant(id,operation.team);
-    if(queued&&!simulation){const moved=await run("UPDATE conversations SET status='human',assigned='',assigned_user_id='',updated=? WHERE id=? AND status='bot'",Date.now(),id);if(!moved.meta.changes)return;}
+
     if(simulation)await run("UPDATE conversations SET status='human' WHERE id=?",id);
     if(result.handoff.reason==='compra_confirmada')await run("UPDATE messages SET card_data=json_set(card_data,'$.status','approved') WHERE conversation_id=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.id') ELSE NULL END=?",id,result.handoff.quoteId);
     const label=result.handoff.reason==='compra_confirmada'?'Compra confirmada após cotação':result.handoff.reason==='catalogo_listado'?'Produtos listados · aguardando atendente':result.handoff.reason;
     const order=result.memory.cart.map(item=>`${item.quantity} × ${result.memory.products.find(p=>p.id===item.productId)?.name||'Produto'} (cód. ${item.productId})`).join('\n');
-    await addMessage(id,'note','Encaminhamento automático: '+label+'\nResponsável: '+attendant+'\nResumo: '+result.handoff.summary+'\nPedido em contexto: '+(order||'Nenhum item definido')+'\nOrçamento apresentado: '+(previousQuoteId||'Nenhum')+'\nPendência: '+result.memory.pending+'\nPróxima ação: '+result.memory.nextAction,'saved',firstId+'-handoff');
+    const note='Encaminhamento automático: '+label+'\nResponsável: '+attendant+'\nResumo: '+result.handoff.summary+'\nPedido em contexto: '+(order||'Nenhum item definido')+'\nOrçamento apresentado: '+(previousQuoteId||'Nenhum')+'\nPendência: '+result.memory.pending+'\nPróxima ação: '+result.memory.nextAction;
+    if(queued&&!simulation){
+      const now=Date.now(),noteId=firstId+'-handoff',owner=result.catalogContinuation?'ceci-catalog-queue':'';
+      const eligible="id=? AND status='bot' AND assigned='' AND assigned_user_id='' AND claimed_at=0 AND NOT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND rowid>? AND role='user' AND deleted_at=0 AND author_id!='whatsapp-social')";
+      await db().batch([
+        db().prepare("INSERT OR IGNORE INTO messages(id,conversation_id,role,body,status,created,author_id) SELECT ?,id,'note',?,'saved',?,? FROM conversations WHERE "+eligible).bind(noteId,note,now,owner,id,id,reply.target),
+        db().prepare("UPDATE conversations SET status='human',updated=? WHERE "+eligible+" AND EXISTS(SELECT 1 FROM messages WHERE id=?)").bind(now,id,id,reply.target,noteId)
+      ]);
+    }else await addMessage(id,'note',note,'saved',firstId+'-handoff');
   }
   if(simulation)try{const {reconcilePlaygroundValidation}=await import('./playground-validation');await reconcilePlaygroundValidation(await config(),id);}catch{console.warn('playground_validation_evidence_pending');}
 }
