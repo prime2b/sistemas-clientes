@@ -5,7 +5,7 @@ import {automaticEvidence} from './playground-evidence';
 import {initialProductQueries} from './ceci-search';
 import {adoptCeciModel,CECI_DEFAULT_MODEL,CECI_MODEL_REVISION} from './ceci-model-update';
 import {requestCeciModel} from './ceci-model-client';
-import {catalogSearchTerms,matchesCatalogRequest,initialCatalogQuery,commercialProfileEvidence} from './ceci-catalog';
+import {catalogSearchTerms,catalogMatcher,initialCatalogQuery,commercialProfileEvidence} from './ceci-catalog';
 import { env } from 'cloudflare:workers';
 import { MercadoPhone, ErpError, normalizePhone } from '../erp/mercadophone';
 import { centerCellPolicy, prepareQuote, productForQuote, type CustomerProfile } from '../erp/quote';
@@ -122,16 +122,16 @@ export async function searchProducts(query:string,profile:CustomerProfile,catego
 }
 /** Exhaustive discovery in the synchronized index. Every price/stock is read separately from the live ERP. */
 async function catalogCandidates(query:string,allowGeneric=false){
-  const groups=catalogSearchTerms(query,allowGeneric);
+  const groups=catalogSearchTerms(query,allowGeneric),matches=catalogMatcher(query,allowGeneric);
   const clauses=groups.map(group=>'('+group.map(()=>'search LIKE ?').join(' OR ')+')').join(' AND ');
   const rows=await all(`SELECT id,name FROM products WHERE ${clauses} ORDER BY name,id`,...groups.flatMap(group=>group.map(sqlLike)));
-  return rows.filter(row=>matchesCatalogRequest(query,String(row.name),allowGeneric)).map(row=>({id:Number(row.id),name:String(row.name)}));
+  return rows.filter(row=>matches(String(row.name))).map(row=>({id:Number(row.id),name:String(row.name)}));
 }
 export async function quote(items:{productId:number,quantity:number}[],profile:CustomerProfile,name:string,conversationId=''){const draft=await prepareQuote(await erp(),items,centerCellPolicy(profile));const id=crypto.randomUUID();await run('INSERT INTO quotes (id,name,profile,conversation_id,data,total,created) VALUES (?,?,?,?,?,?,?)',id,name,profile,conversationId,JSON.stringify(draft),draft.totalCents,Date.now());for(const line of draft.lines)await recordAddedProduct(db(),line.productId).catch(()=>{});return {id,...draft};}
 /** Read-only catalog consultation for the simulated human side; never creates an ERP order. */
 export async function consultCatalog(query:string){
- const candidates=await catalogCandidates(query),client=await erp();let checkedAt=Date.now();const items:import('../chat-cards').CatalogItem[]=[];
- for(const candidate of candidates){try{const found=await client.product(candidate.id);if(!found||found.item.id!==candidate.id)throw new Error('PRODUCT_NOT_FOUND');const p=productForQuote(found.item,centerCellPolicy('lojista'));checkedAt=Math.min(checkedAt,found.checkedAt);items.push({productId:p.id,name:p.name,unitCents:p.priceCents,stock:p.stock,status:p.canQuote?'available':p.eligible?'unconfirmed':'unavailable'});}catch{items.push({productId:candidate.id,name:candidate.name,unitCents:null,stock:null,status:'unconfirmed'});}}
+ const matches=catalogMatcher(query),candidates=await catalogCandidates(query),client=await erp();let checkedAt=Date.now();const items:import('../chat-cards').CatalogItem[]=[];
+ for(const candidate of candidates){try{const found=await client.product(candidate.id);if(!found||found.item.id!==candidate.id||!Number.isFinite(found.checkedAt)||Date.now()-found.checkedAt>60_000||found.checkedAt>Date.now())throw new Error('PRODUCT_NOT_FOUND');const p=productForQuote(found.item,centerCellPolicy('lojista'));if(!matches(p.name))throw new Error('PRODUCT_NO_LONGER_MATCHES');checkedAt=Math.min(checkedAt,found.checkedAt);items.push({productId:p.id,name:p.name,unitCents:p.priceCents,stock:p.stock,status:p.canQuote?'available':p.stock===0?'unavailable':'unconfirmed'});}catch{items.push({productId:candidate.id,name:candidate.name,unitCents:null,stock:null,status:'unconfirmed'});}}
  return {items,total:items.length,checkedAt};
 }
 export async function reviseQuote(id:string,items:{productId:number,quantity:number}[],profile:CustomerProfile,name:string){
@@ -272,7 +272,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   }
   const introduced=memory.introduced||!!await one("SELECT id FROM messages WHERE conversation_id=? AND rowid>=? AND role IN ('assistant','agent') AND deleted_at=0 AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id!='whatsapp-auto-greeting' LIMIT 1",id,session?.day?sessionStart:0);
   const listCatalog=async(query:string)=>{
-    const candidates=await catalogCandidates(query,dailyCatalog);
+    const candidates=await catalogCandidates(query,dailyCatalog),matches=catalogMatcher(query,dailyCatalog);
     const service=await client();
     const items:CatalogItem[]=[];
     let checkedAt=Date.now();
@@ -281,12 +281,12 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
       const batch=await Promise.all(candidates.slice(index,index+8).map(async candidate=>{
         try{
           const found=await service.product(candidate.id);
-          if(!found||Date.now()-found.checkedAt>60_000||found.checkedAt>Date.now())return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
+          if(!found||!Number.isFinite(found.checkedAt)||Date.now()-found.checkedAt>60_000||found.checkedAt>Date.now())return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
           const product=productForQuote(found.item,centerCellPolicy('lojista'));
-          if(product.id!==candidate.id||!matchesCatalogRequest(query,product.name,dailyCatalog))return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
+          if(product.id!==candidate.id||!matches(product.name))return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};
           checkedAt=Math.min(checkedAt,found.checkedAt);
           return {productId:product.id,name:product.name,stock:product.stock,unitCents:product.priceCents,
-            status:product.canQuote?'available' as const:product.eligible?'unconfirmed' as const:'unavailable' as const};
+            status:product.canQuote?'available' as const:product.stock===0?'unavailable' as const:'unconfirmed' as const};
         }catch{return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};}
       }));
       items.push(...batch);

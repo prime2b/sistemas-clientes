@@ -111,6 +111,19 @@ assert.equal(matchesCatalogRequest('tela iPhone 14','FRONTAL IPHONE 14 PRO VIVID
 assert.equal(matchesCatalogRequest('bateria iPhone XR','BATERIA IPHONE XR'),true);
 assert.equal(matchesCatalogRequest('tela Galaxy A54 5G','TELA SAMSUNG A54 4G'),false);
 assert.equal(matchesCatalogRequest('bateria Moto G84','BATERIA MOTO G84'),true);
+// Actual catalog naming patterns. The SQL prefilter and exact matcher must agree.
+const samsungA14=['FRONTAL SAMSUNG A14 5G C/A ASUGAR PREMIUM','FRONTAL SAMSUNG A14 5G/M14 5G S/A ASUGAR PREMIUM','FRONTAL SAMSUNG A14 4G S/A ASUGAR PREMIUM','DISPLAY A14 4G'];
+for(const q of ['Frontal do a14','frontais Galaxy A14','tela Samsung Galaxy A14','display A14']){
+ for(const name of samsungA14){assert.ok(catalogSearchTerms(q).every(group=>group.some(term=>name.toLowerCase().includes(term))));assert.ok(matchesCatalogRequest(q,name));}
+ for(const name of ['FRONTAL SAMSUNG A14S','FRONTAL SAMSUNG M14','FRONTAL IPHONE 14','FRONTAL OPPO A14','CAMERA FRONTAL SAMSUNG A14','PELÍCULA FRONTAL A14','BATERIA A14'])assert.equal(matchesCatalogRequest(q,name),false,name);
+}
+assert.equal(initialCatalogQuery([user('Bateria A03'),{role:'agent',body:'BATERIA SAMSUNG A03'},user('Frontal do a14')],true),'Frontal do a14');
+assert.equal(matchesCatalogRequest('tela A14 5G com aro',samsungA14[0]),true);
+assert.equal(matchesCatalogRequest('tela A14 5G com aro',samsungA14[1]),false);
+assert.equal(matchesCatalogRequest('tela A14 4G','FRONTAL A14 5G/M14 4G'),false);
+assert.equal(matchesCatalogRequest('tela A14 5G','DISPLAY SAMSUNG A14'),false);
+assert.equal(matchesCatalogRequest('tela A14 4G','FRONTAL A14 4G/5G'),true);
+assert.equal(matchesCatalogRequest('tela A14 5G','FRONTAL A14 4G/5G'),true);
 assert.throws(()=>catalogSearchTerms('tela'),/SPECIFIC_MODEL_REQUIRED/);
 assert.equal(initialCatalogQuery([user('Quero tela de iphone 12')]),'tela iPhone 12');
 assert.equal(initialCatalogQuery([user('Qual o preço da bateria do Moto G84?')]),'bateria Moto G84');
@@ -155,4 +168,13 @@ console.log('PASS inventory privacy: numeric stock cannot appear in Ceci prose o
  assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB IPHONE',true),true);assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB IPHONE'),false);assert.equal(matchesCatalogRequest('Cabo USB iPhone','CABO USB SAMSUNG',true),false);
  let offeredLegacy=false;await runCeciAgent({config:{...cfg,flowMode:'catalog_handoff'},context:ctx,memory:emptyCeciMemory(),messages:[user('Oi')],quotePresentedAt:0,ports:{...ports,respond:async(_,input,tools)=>{offeredLegacy=tools.some(t=>t.name==='listar_catalogos_em_lote');return [{type:'function_call',call_id:'legacy',name:'responder_cliente',arguments:JSON.stringify({texto:'Oi! Qual peça você procura?',proximoPasso:'',contexto:context})}];}}});assert.equal(offeredLegacy,false);
  console.log('PASS daily catalog: four distinct pieces consulted before handoff, pending item clearly marked, exact confirmed prices, safe generic cable matching, old flow unchanged');
+}
+
+// A catalog miss, a failed verification and a confirmed zero are different answers.
+for(const [items,wording] of [[[],/não localizei essa peça/i],[[{status:'unconfirmed'}],/não consegui confirmar/i],[[{status:'unavailable'}],/estão sem estoque/i]]){
+ const result=await runCeciAgent({config:{...cfg,flowMode:'catalog_handoff'},context:ctx,memory:emptyCeciMemory(),messages:[user('Frontal do A14')],quotePresentedAt:0,ports:{
+ active:async()=>{},respond:async()=>[{type:'function_call',call_id:'catalog',name:'listar_todas_opcoes',arguments:JSON.stringify({busca:'frontal Galaxy A14'})}],
+ catalog:async()=>({items:items.map(x=>({productId:17,name:'FRONTAL SAMSUNG A14',unitCents:null,stock:x.status==='unavailable'?0:null,...x})),total:items.length,checkedAt:Date.now()})
+ }});
+ assert.match(result.text,wording);assert.ok(result.handoff);assert.equal(result.catalog,undefined);
 }

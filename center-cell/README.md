@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 109.
-- Commit de origem: `09ec90e9422facba66deca63eaedc2f185bdb7fc`.
+- Sites: versão 110.
+- Commit de origem: `9a51414b8021be8c00901830f23eb029841ce44b`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Consulta de frontais Samsung Galaxy
+
+A Ceci reconhece frontal, tela e display mesmo quando o nome no catálogo usa apenas SAMSUNG ou o modelo. A busca combina família e modelo e respeita 4G, 5G e aro quando o cliente os especifica. Só apresenta preços e disponibilidade revalidados por SKU. O checkpoint anterior é a versão 109.
 
 ## Pedidos em mensagens separadas
 

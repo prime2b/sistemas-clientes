@@ -1,6 +1,6 @@
 {
-  "version": 109,
-  "sourceCommit": "09ec90e9422facba66deca63eaedc2f185bdb7fc",
-  "release": "Reconhecer peças e modelos enviados em mensagens separadas",
+  "version": 110,
+  "sourceCommit": "9a51414b8021be8c00901830f23eb029841ce44b",
+  "release": "Corrigir a busca de frontais Samsung no catálogo e a distinção entre consulta não confirmada e falta de estoque",
   "date": "2026-12-15"
 }

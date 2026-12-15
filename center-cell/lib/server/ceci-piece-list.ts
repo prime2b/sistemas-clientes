@@ -2,7 +2,7 @@
 // the number of tool calls a dialogue model happens to produce.
 export type PieceLine={label:string; family:string; device:string; qualifiers:string[]; sku?:number; unclear?:boolean; modelChoices?:string[]};
 const fold=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-const clean=(s:string)=>fold(s).replace(/\b(?:ip|iph)\s*(?=\d|xr\b|xs\b)/g,'iphone ').replace(/\b(?:batt?|bat)\b/g,'bateria').replace(/\b(iphone\s*\d{1,2})\s*(?:pm|promax)\b/g,'$1 pro max').replace(/\b(pro)\s*max\b/g,'pro max').replace(/([a-z0-9])\+(?=\s|$)/g,'$1 plus').replace(/[^a-z0-9]+/g,' ').trim();
+const clean=(s:string)=>fold(s).replace(/\b([cs])\s*\/\s*(?:aro|a)\b/g,(_,side)=>side==='c'?'com aro':'sem aro').replace(/\b(?:ip|iph)\s*(?=\d|xr\b|xs\b)/g,'iphone ').replace(/\b(?:batt?|bat)\b/g,'bateria').replace(/\b(iphone\s*\d{1,2})\s*(?:pm|promax)\b/g,'$1 pro max').replace(/\b(pro)\s*max\b/g,'pro max').replace(/([a-z0-9])\+(?=\s|$)/g,'$1 plus').replace(/[^a-z0-9]+/g,' ').trim();
 const families:Record<string,string>={
  camera:'cameras?|cam|selfie',lens:'lentes?',film:'peliculas?',case:'capinhas?|capas?',frame:'aros?|chassis|carcacas?',flex:'flex(?:ivel)?',connector:'conectores?|conector|docks?|placas? de carga|subplacas?|centro de carga',speaker:'alto[ -]?falantes?|falantes?|campainhas?|buzzer|auricular|speaker',mic:'microfones?',battery:'baterias?|battery',screen:'telas?|frontais|frontal|displays?|modulos?|lcd|oled|amoled|incell|touchscreen',cover:'tampas?|vidro traseiro',cable:'cabos?',charger:'carregadores?|carregador|fonte',adapter:'adaptadores?|adaptador',button:'botoes|botao',kit:'kits?|chaves?',adhesive:'colas?|adesivos?',vibrator:'vibra(?:call|dor)',sensor:'sensores?|sensor',tray:'gavetas?'};
 const noun=Object.values(families).join('|')+'|bat|batt';
@@ -34,13 +34,26 @@ function sourceLine(s:string):PieceLine{
  const partCode=f==='battery'&&qualifiers.some(w=>/^(?:bn|bm|blp|eb)[a-z0-9]*\d[a-z0-9]*$/i.test(w));
  return {label,family:f,device,qualifiers,unclear:!f||ds.length>1||(!device&&!generic&&!partCode)};
 }
+// A Galaxy catalog title may say SAMSUNG, GALAXY or only A14. The device
+// identity and part family determine compatibility, never the literal brand token.
+const galaxyModel=(s:string)=>/^[asm]\d{1,3}[a-z]?(?:ultra|plus|fe)?$/.test(canonicalDevice(s));
+export function galaxyScreenRequest(query:string):PieceLine|null{
+ const text=purchaseText(query).replace(/\b(?:em estoque|à pronta entrega|por acaso|dispon[ií]ve(?:l|is)|pra mim)\b/gi,' ').trim();
+ if(!text||parseGroup(text).length!==1)return null;
+ const line=sourceLine(text);return line.family==='screen'&&!line.unclear&&galaxyModel(line.device)?line:null;
+}
+function galaxyNetworkMatches(device:string,name:string,network:string){
+ const title=clean(name),spans=[...title.matchAll(deviceRe)],key=canonicalDevice(device);
+ return spans.some((m,i)=>canonicalDevice(m[0])===key&&
+  new RegExp('\\b'+network+'\\b').test(title.slice(m.index+m[0].length,spans[i+1]?.index)));
+}
 export function exactLineMatch(line:PieceLine,name:string,id:number){
  if(line.sku)return line.sku===id;if(line.unclear||!line.family)return false;
  const normalized=clean(name).replace(/\bs\s+aro\b/g,'sem aro').replace(/\bc\s+aro\b/g,'com aro');
  if(family(normalized)!==line.family||line.device&&!deviceMatch(line.device,name))return false;
  const words=' '+normalized.replace(/\b(sem|com) aro\b/g,'$1aro').replace(/\b(?:tipo|type) c\b/g,'tipoc')+' ';
  const aliases:Record<string,string[]>={selfie:['camera frontal'],frontal:line.family==='camera'?['selfie']:[],buzzer:['campainha'],campainha:['buzzer'],iphone:['apple'],tipoc:['usb c','type c']};
- return line.qualifiers.every(w=>[w,...(aliases[w]||[])].some(token=>words.includes(' '+token+' ')));
+ return line.qualifiers.every(w=>line.family==='screen'&&galaxyModel(line.device)&&/^[45]g$/.test(w)?galaxyNetworkMatches(line.device,name,w):[w,...(aliases[w]||[])].some(token=>words.includes(' '+token+' ')));
 }
 export function indexHints(line:PieceLine):string[]{
  // Coarse prefilter only. Verify full family, device and qualifiers again

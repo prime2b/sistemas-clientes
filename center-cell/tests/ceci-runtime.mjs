@@ -240,5 +240,20 @@ const before37=sent.length;await core.publishCeciReply(a37id,complete);await cor
 const payload37=sent.at(-1).message;assert.match(payload37,/15,13/);assert.match(payload37,/24,19/);assert.doesNotMatch(payload37,/qual modelo|qual peça|falta identificar|pendente|A34|FRONTAL|\?/i);
 assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',a37id)).status,'human');
 console.log('PASS A37 WhatsApp exchange: remembers model, verifies both requests, exact cents in one grouped answer and one handoff');
+// A complete single-item request after a human conversation must look up the
+// current model and read each price live, regardless of wording in the index.
+const a14goods=[[4184733,'FRONTAL SAMSUNG A14 5G C/A ASUGAR PREMIUM',91.12],[4184757,'FRONTAL SAMSUNG A14 5G/M14 5G S/A ASUGAR PREMIUM',83.23],[4199148,'FRONTAL SAMSUNG A14 4G S/A ASUGAR PREMIUM',74.34],[7410,'CAMERA FRONTAL SAMSUNG A14',1.11],[7411,'FRONTAL OPPO A14',2.22],[7412,'FRONTAL SAMSUNG A14S',3.33],[7413,'FRONTAL SAMSUNG M14 4G',4.44]];
+for(const [sku,name,price] of a14goods){goods.set(sku,[name,price]);await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',sku,name,name.toLowerCase(),'Peças',JSON.stringify({valorVenda:0.01}),Date.now());}
+for(const [text,expected] of [['Frontal do a14',[4184733,4184757,4199148]],['Frontal do A14 4G',[4199148]]]){
+ const id=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified')",id,'Fixture','5511000000014',Date.now());
+ await core.addMessage(id,'user','Bateria A03');await core.addMessage(id,'agent','BATERIA SAMSUNG A02S/A03/A03S');
+ await core.run('UPDATE messages SET created=? WHERE conversation_id=?',Date.now()-86_400_000,id);
+ await core.addMessage(id,'user',text);const reply=await core.chatReply(id);assert.ok(reply?.handoff);
+ assert.deepEqual(reply.card.items.map(i=>[i.productId,i.unitCents]).sort((a,b)=>a[0]-b[0]),a14goods.filter(([sku])=>expected.includes(sku)).map(([sku,,v])=>[sku,Math.round(v*100)]));
+ const before=sent.length;await core.publishCeciReply(id,reply);assert.equal(sent.length,before+1);
+ for(const [sku,name] of a14goods)assert.equal(sent.at(-1).message.includes(name),expected.includes(sku));
+ assert.doesNotMatch(sent.at(-1).message,/não localizei|sem estoque|40 unidades|0,01|BATERIA/i);
+}
+console.log('PASS A14: three actual catalog titles, exact fresh fixture prices, current-day request, explicit 4G, no false shortage or stock counts in provider payload.');
 sqlite.close();
 console.log('PASS: production core, exact prices, memory, quotes, handoff, 24s model response, three-model discovery, resumable failure, refreshed pricing and no real sends in validation');
