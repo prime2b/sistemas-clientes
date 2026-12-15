@@ -1,6 +1,6 @@
 // Multi-item requests are accounted for from the customer's text, never from
 // the number of tool calls a dialogue model happens to produce.
-export type PieceLine={label:string; family:string; device:string; qualifiers:string[]; sku?:number; unclear?:boolean};
+export type PieceLine={label:string; family:string; device:string; qualifiers:string[]; sku?:number; unclear?:boolean; modelChoices?:string[]};
 const fold=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const clean=(s:string)=>fold(s).replace(/\b(?:ip|iph)\s*(?=\d|xr\b|xs\b)/g,'iphone ').replace(/\b(?:batt?|bat)\b/g,'bateria').replace(/\b(iphone\s*\d{1,2})\s*(?:pm|promax)\b/g,'$1 pro max').replace(/\b(pro)\s*max\b/g,'pro max').replace(/([a-z0-9])\+(?=\s|$)/g,'$1 plus').replace(/[^a-z0-9]+/g,' ').trim();
 const families:Record<string,string>={
@@ -23,7 +23,7 @@ function sourceLine(s:string):PieceLine{
  const normalized=clean(label).replace(/\bs aro\b/g,'sem aro').replace(/\bc aro\b/g,'com aro'),f=family(normalized),ds=devices(label),device=ds[0]||'';
  const code=/^\s*(?:c[oó]d(?:igo)?\.?|sku)\s*[:#-]?\s*(\d+)\s*$/i.exec(label);
  if(code&&Number.isSafeInteger(Number(code[1])))return {label,family:'sku',sku:Number(code[1]),device:'',qualifiers:[]};
- let rest=normalized.replace(device||/^$/,'').replace(/^\s*(?:\d+\s*x?\s*(?=[a-z])|x\s*\d+\s+)/,'');
+ let rest=normalized.replace(device||/^$/,'').replace(/^\s*(?![45]g\b)(?:\d+\s*x?\s*(?=[a-z])|x\s*\d+\s+)/,'');
  if(f)rest=rest.replace(new RegExp('(?:\\b\\d+\\s*x?\\s*)?\\b(?:'+families[f]+')\\b'),' ');
  rest=rest.replace(/\b(sem|com)\s+aro\b/g,'$1aro').replace(/\btipo c\b/g,'tipoc');
  const qualifiers=rest.split(/\s+/).filter(w=>w&&!stop.has(w));
@@ -50,9 +50,10 @@ export function indexHints(line:PieceLine):string[]{
 // A provider's attachment label is transport metadata, never a requested SKU.
 // Keep a real caption (and literal uses of the word “figurinha” in a product).
 export function purchaseText(body:string){return body.split('\n').map(line=>line.replace(/^\s*\[(?:figurinha|sticker)\]\s*/iu,'')).filter(line=>line.trim()).join('\n').trim();}
-export function pieceLabel(label:string){return label.replace(/^[\s•\-*]+|^\d+[.)]\s*/g,'').replace(/^e\s+(?:um(?:a)?\s+)?/i,'').replace(/[?*!\n]+/g,' ').trim().slice(0,100).replace(/\b([asmg])(\d{1,3})\b/gi,(_,l,n)=>l.toUpperCase()+n).replace(/\biphone\b/gi,'iPhone').replace(/\b(xr|xs|usb|oled|lcd|bn5d)\b/gi,s=>s.toUpperCase());}
+export function pieceLabel(label:string){return label.replace(/^[\s•\-*]+|^\d+[.)]\s*/g,'').replace(/^e\s+(?:um(?:a)?\s+)?/i,'').replace(/[?*!\n]+/g,' ').trim().slice(0,100).replace(/\b([asmg])(\d{1,3})\b/gi,(_,l,n)=>l.toUpperCase()+n).replace(/\bpeliculas?\b/gi,s=>s.endsWith('s')?'películas':'película').replace(/\biphone\b/gi,'iPhone').replace(/\b(xr|xs|usb|oled|lcd|bn5d)\b/gi,s=>s.toUpperCase());}
 export function askMissing(line:PieceLine){
  const label=pieceLabel(line.label);
+ if(line.modelChoices?.length)return 'Você citou '+line.modelChoices.map(pieceLabel).join(' e ')+'. Para qual deles você quer '+label+'?';
  if(line.device&&!line.family)return 'Qual peça você precisa para o '+pieceLabel(line.device)+'?';
  if(line.family&&!line.device){
   const article=['battery','screen','camera','lens','film','case','cover','tray','adhesive'].includes(line.family)?'a':'o';
@@ -61,20 +62,11 @@ export function askMissing(line:PieceLine){
  }
  return 'Você pode me dizer a peça e o modelo para eu cotar “'+label+'”?';
 }
-export function planPieces(messages:{role:string;body:string}[],pending:string[]=[]):PieceLine[]|null{
- const turn=messages.slice(messages.findLastIndex(m=>m.role!=='user')+1);
- const raw=turn.map(m=>m.body).join('\n');
- const input=purchaseText(raw);if(!input)return null;
- pending=pending.map(purchaseText).filter(Boolean);
+type PieceMessage={role:string;body:string;card_data?:string};
+function parseGroup(input:string):PieceLine[]{
  const f=fold(input).replace(/\b(telas?|frontal|display)\s+(baterias?)\b/g,'$1 e $2');
- const restatement=sourceLine(input);
- if(pending.length&&restatement.device&&!restatement.unclear&&restatement.family===sourceLine(pending[0]).family&&!/[;,\n+]/.test(input)&&!(/\s+e\s+/i.test(input)))return [restatement,...pending.slice(1).map(sourceLine)];
- // For clarification, only bind a model-only answer to the specific line we asked about.
- if(pending.length&&devices(input).length===1&&!family(clean(input))&&clean(input).replace(devices(input)[0],'').split(' ').every(w=>!w||['e','o','a','modelo','do','da','4g','5g'].includes(w))){
-  return [sourceLine(pending[0]+' '+input.replace(/^(?:[ée] (?:o |a )?|modelo )/i,'')),...pending.slice(1).map(sourceLine)];
- }
  const joiner=new RegExp('\\s+(?:e|mais|ou)\\s+(?=(?:(?:a|o|da|do|de|para|uma?|duas?|dois|\\d+x?)\\s+)?(?:'+noun+'|iphone|samsung|galaxy|moto|redmi|poco|itel|note|[asmg]\\d|\\d{1,2}\\b))','gi');
- const groupLines=f.split(/[\n;]+/).flatMap(chunk=>{
+ return f.split(/[\n;]+/).flatMap(chunk=>{
   const header=/^\s*(.{1,42}):\s*(.+)$/.exec(chunk);
   const scope=header&&!family(clean(header[1]))&&devices(header[1]).length===1?sharedDevice(sourceLine(header[1])):'';
   const original=(scope?header![2]:chunk).replace(new RegExp('\\+\\s*(?=(?:'+noun+')\\b)','gi'),' + ');
@@ -92,6 +84,96 @@ export function planPieces(messages:{role:string;body:string}[],pending:string[]
   const shared=scope||(!/[+]/.test(original)&&lines.length>1&&lines.slice(0,-1).every(l=>l.family&&!l.device&&!l.qualifiers.length)&&lines.at(-1)?.device&&sharedDevice(lines.at(-1)!))||'';
   return lines.map(l=>shared&&l.family&&!l.device&&!l.sku?sourceLine(l.label+' '+shared):l);
  });
+}
+
+const greeting=/^(?:oi|ola|bom dia|boa tarde|boa noite|tudo bem|td bem|vcs tem|voce tem|tem ai|por favor)$/;
+const justDevice=(r:PieceLine)=>!!r.device&&!r.family&&!r.sku&&devices(r.label).length===1&&r.qualifiers.every(w=>['modelo','aparelho','eh','essa','esse','os','ambos','ambas','4g','5g'].includes(w));
+const justPart=(r:PieceLine)=>!!r.family&&!r.device&&!r.sku&&!!r.unclear;
+const normalizedRows=(rows:PieceLine[])=>rows.filter(r=>!greeting.test(clean(r.label)));
+const distinct=(rows:PieceLine[])=>[...new Map(rows.map(r=>[JSON.stringify([r.family,canonicalDevice(r.device),r.qualifiers,r.sku,r.unclear?clean(r.label):'']),r])).values()];
+function collecting(m:PieceMessage){
+ if(m.role!=='assistant'||m.card_data||!m.body.includes('?')||m.body.length>650)return false;
+ const text=clean(m.body);
+ return /\b(?:pecas?|modelos?|aparelhos?|acessorios?|componente|tela|bateria|pelicula|capa)\b/.test(text)&&/\b(?:qual|quais|confirma|confirmar|diz|dizer|informa|informar|precisa|procura|seria|mesmo modelo)\b/.test(text)&&!/(?:R\$|\bCód\.|atendente|encaminh|orçamento #)/i.test(m.body);
+}
+function withModel(r:PieceLine,d:PieceLine){return sourceLine(r.label+' '+sharedDevice(d));}
+function openFragments(messages:PieceMessage[]){
+ const last=messages.findLastIndex(m=>m.role!=='user'),previous:PieceLine[][]=[];
+ let i=last;
+ // Never cross a quote, a human reply or an unrelated bot turn. Only a
+ // customer's own words are allowed to supply a model or a part.
+ for(let steps=0;steps<3&&i>=0&&collecting(messages[i]);steps++){
+  const end=i;while(i>0&&messages[i-1].role==='user')i--;
+  const rows=normalizedRows(parseGroup(purchaseText(messages.slice(i,end).map(m=>m.body).join('\n'))));
+  if(!rows.length||rows.some(r=>!justDevice(r)&&!justPart(r)))break;
+  previous.push(rows);i--;
+ }
+ return {previous,question:last<0?undefined:messages[last]};
+}
+function splitOrder(messages:PieceMessage[],current:PieceLine[],pending:string[]):PieceLine[]|null{
+ const rows=normalizedRows(current);
+ if(!rows.length)return null;
+ // An explicit part + model answers an outstanding device-only question,
+ // including an explicitly different model; never override that model.
+ if(pending.length&&pending.map(sourceLine).every(justDevice)&&rows.every(r=>r.family&&r.device&&!r.unclear))return distinct(rows);
+ if(rows.some(r=>!justDevice(r)&&!justPart(r)))return null;
+ const parts=rows.filter(justPart),models=rows.filter(justDevice);
+ const {previous,question}=openFragments(messages);
+ const waiting=pending.map(sourceLine),waitingParts=waiting.filter(justPart);
+ const previousModels=previous.flat().filter(justDevice);
+ const previousParts=previous.find(block=>block.some(justPart))?.filter(justPart)||[];
+ const contextModels=previousModels.length?previousModels:waiting.filter(justDevice);
+ const byDevice=(list:PieceLine[])=>[...new Map(list.map(r=>[canonicalDevice(r.device)+'|'+r.qualifiers.filter(q=>q==='4g'||q==='5g').join(','),r])).values()];
+ const scope=byDevice(models.length?models:contextModels);
+ const joint=!!question&&/são (?:todas? |todas as peças |todos? )?para (?:qual|o mesmo) modelo/i.test(question.body);
+ if(!scope.length){
+  // A customer may repeat the part and send the missing model in their next
+  // bubble. Keep the request open instead of classifying it as a failed reply.
+  if(parts.length&&waitingParts.length&&parts.every(r=>waitingParts.some(w=>w.family===r.family))){
+   return distinct([...parts,...waitingParts.filter(w=>!parts.some(r=>r.family===w.family&&r.qualifiers.join(' ')===w.qualifiers.join(' ')))]);
+  }
+  return null;
+ }
+ // Separate incomplete declarations of different models never establish which
+ // phone goes with which accessory. Ask for an explicit association.
+ if(scope.length>1){
+  const missing=distinct(parts.length?parts:waitingParts.length?waitingParts:previousParts);
+  return missing.length?missing.map(r=>({...r,modelChoices:scope.map(sharedDevice)})):null;
+ }
+ const model=scope[0];
+ const samePrior=byDevice(contextModels).length===1&&canonicalDevice(contextModels[0].device)===canonicalDevice(model.device)&&sharedDevice(contextModels[0])===sharedDevice(model);
+ const previouslyTogether=samePrior&&previous.some(block=>waitingParts.length>1&&waitingParts.every(w=>block.some(r=>r.family===w.family&&r.qualifiers.join(' ')===w.qualifiers.join(' '))));
+ if(parts.length){
+  const requested=distinct(parts);
+  const resolved=requested.map(r=>withModel(r,model));
+  // A repeated line answers its own pending question. Preserve the other
+  // requested items, and share the model only when the prior exchange proves it.
+  const others=waiting.filter(w=>!justDevice(w)&&!requested.some(r=>r.family===w.family&&r.qualifiers.join(' ')===w.qualifiers.join(' ')));
+  return distinct([...resolved,...others.map(w=>previouslyTogether&&justPart(w)?withModel(w,model):w)]);
+ }
+ if(models.length&&waitingParts.length){
+  const both=previouslyTogether||joint||/\b(?:amb[oa]s|(?:os|as) (?:dois|duas))\b/i.test(messages.at(-1)?.body||'');
+  // Keep this safeguard for legacy clarifications that asked about only one line.
+  return waiting.map((w,i)=>justPart(w)&&(both||i===0)?withModel(w,model):w).filter(w=>!justDevice(w));
+ }
+ if(models.length&&previousParts.length)return distinct(previousParts.map(w=>withModel(w,model)));
+ if(models.length===1&&!pending.length&&(!question||collecting(question)))return [model];
+ return null;
+}
+export function planPieces(messages:PieceMessage[],pending:string[]=[]):PieceLine[]|null{
+ const turn=messages.slice(messages.findLastIndex(m=>m.role!=='user')+1);
+ const raw=turn.map(m=>m.body).join('\n');
+ const input=purchaseText(raw);if(!input)return null;
+ pending=pending.map(purchaseText).filter(Boolean);
+ const groupLines=parseGroup(input);
+ const split=splitOrder(messages,groupLines,pending);
+ if(split)return split;
+ const restatement=sourceLine(input);
+ if(pending.length&&restatement.device&&!restatement.unclear&&restatement.family===sourceLine(pending[0]).family&&!/[;,\n+]/.test(input)&&!(/\s+e\s+/i.test(input)))return [restatement,...pending.slice(1).map(sourceLine)];
+ // For clarification, only bind a model-only answer to the specific line we asked about.
+ if(pending.length&&devices(input).length===1&&!family(clean(input))&&clean(input).replace(devices(input)[0],'').split(' ').every(w=>!w||['e','o','a','modelo','do','da','4g','5g'].includes(w))){
+  return [sourceLine(pending[0]+' '+input.replace(/^(?:[ée] (?:o |a )?|modelo )/i,'')),...pending.slice(1).map(sourceLine)];
+ }
  const recent=messages.slice(0,messages.findLastIndex(m=>m.role!=='user')+1).filter(m=>m.role==='user').at(-1);
  let previous:PieceLine|undefined;const lines:PieceLine[]=[];
  for(let l of groupLines){

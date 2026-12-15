@@ -23,3 +23,26 @@ assert.equal(purchaseText('capinha com figurinha do A34'),'capinha com figurinha
 const stickerList=plan('[Figurinha]','frontal A34','bateria');assert.equal(stickerList.length,2);
 assert.equal(askMissing(stickerList[1]),'Para qual modelo você precisa da bateria?');
 assert.equal(planPieces([{role:'user',body:'A34'}],['[figurinha]','bateria'])[0].family,'battery');
+
+// Recreate WhatsApp bubbles with and without an assistant clarification between them.
+const dialogue=(...turns)=>turns.map(t=>({role:t.startsWith('?')?'assistant':'user',body:t.replace(/^\?/,'')}));
+const lord=dialogue('Bom dia','?Bom dia! Qual peça você precisa e para qual modelo?','A37','?Qual peça você precisa para o A37?','Película e capa');
+const pairs=(h,p=[])=>planPieces(h,p)?.map(r=>[r.family,r.device]);
+const accessories=[['film','a37'],['case','a37']];
+assert.deepEqual(pairs(lord),accessories);assert.deepEqual(pairs(lord,['A37']),accessories);
+for(const ts of [['A37','Película e capa'],['Película e capa','A37'],['A37','Película','Capa']])assert.deepEqual(pairs(dialogue(...ts)),accessories);
+assert.deepEqual(pairs(dialogue('Película e capa','?Essas peças são para qual modelo? Se forem para aparelhos diferentes, me diga o modelo de cada uma.','A37'),['pelicula','capa']),accessories);
+const retry=[...lord,...dialogue('?Sobre “película”: pode confirmar a peça e o modelo completo?','Película','A37')];
+assert.deepEqual(pairs(retry,['pelicula','capa']),accessories);
+assert.deepEqual(pairs([...retry.slice(0,-1),...dialogue('?Para qual modelo você precisa da película?','A37')],['pelicula','capa']),accessories);
+assert.deepEqual(pairs(dialogue('Película','A37')), [['film','a37']]);
+assert.deepEqual(pairs(dialogue('?Qual peça para o A37?','Capa A34'),['A37']),[['case','a34']]);
+assert.deepEqual(pairs(dialogue('Película e capa','?Para qual modelo você precisa da película?','Película'),['pelicula','capa']),[['film',''],['case','']]);
+assert.deepEqual(pairs(dialogue('Película e capa','?Para qual modelo você precisa da película?','Película','A37'),['pelicula','capa']),[['film','a37'],['case','']]);
+assert.deepEqual(pairs(dialogue('A37 e A34','?Quais peças você precisa?','Película e capa')), [['film',''],['case','']]);
+assert.deepEqual(pairs(dialogue('A37 e A34','?Quais peças você precisa?','película A37 e capa A34')), [['film','a37'],['case','a34']]);
+assert.deepEqual(pairs(dialogue('A37','?Vou chamar uma atendente. Precisa de algo mais?','Película e capa')), [['film',''],['case','']]);
+assert.deepEqual(pairs(dialogue('?Qual peça você precisa para o A37?','Película e capa')), [['film',''],['case','']]);
+assert.deepEqual(pairs([...dialogue('A37'),{role:'agent',body:'Qual peça você precisa?'},...dialogue('Película e capa')]), [['film',''],['case','']]);
+const qualified=planPieces(dialogue('Galaxy A15 5G','?Qual peça precisa?','película de cerâmica e capa de silicone'));assert.deepEqual(qualified.map(r=>r.qualifiers),[['ceramica','5g'],['silicone','5g']]);
+console.log('PASS fragmented requests: model first/last, intervening questions, partial repeat, multiple devices, human and quote boundaries');

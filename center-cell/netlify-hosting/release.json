@@ -1,6 +1,6 @@
 {
-  "version": 108,
-  "sourceCommit": "0733ebe9ccd5fd48a93dd0c1cd27b0190624f3ed",
-  "release": "Cotações claras, sem tratar figurinhas como peças",
+  "version": 109,
+  "sourceCommit": "09ec90e9422facba66deca63eaedc2f185bdb7fc",
+  "release": "Reconhecer peças e modelos enviados em mensagens separadas",
   "date": "2026-12-15"
 }

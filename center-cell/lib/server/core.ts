@@ -333,10 +333,11 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     const unresolved=lookup.filter(r=>r.state!=='confirmed').map(r=>r.line.label+' ('+r.state+')');
     memory.listClarifications=clarify;memory.pending=unresolved.join('; ');memory.nextAction=clarify.length?'Esclarecer o item pendente.':'Continuar com a equipe.';
     const toClarify=lookup.find(r=>r.state==='clarify');
-    const follow=toClarify?askMissing(toClarify.line):'Vou chamar uma atendente para continuar com você.';
+    const jointModelQuestion=lookup.length>1&&lookup.every(r=>r.state==='clarify'&&r.line.family&&!r.line.device&&!r.line.modelChoices?.length);
+    const follow=jointModelQuestion?'Essas peças são para qual modelo? Se forem para aparelhos diferentes, me diga o modelo de cada uma.':toClarify?askMissing(toClarify.line):'Vou chamar uma atendente para continuar com você.';
     const closing=[...notes,follow].join('\n');
     const device=lookup.length===1?pieceLabel(lookup[0].line.device):'';
-    const intro=catalog.length?(lookup.length===1?(device?'Para o '+device+', confirmei ':'Confirmei ')+(catalog.length===1?'esta opção:':'estas opções:'):'Separei as opções para as peças que você pediu:'):'Conferi o seu pedido:';
+    const intro=catalog.length?(lookup.length===1?(device?'Para o '+device+', confirmei ':'Confirmei ')+(catalog.length===1?'esta opção:':'estas opções:'):'Separei as opções para as peças que você pediu:'):notes.length?'Conferi o seu pedido:':'';
     const result:AgentResult={text:intro,nextStep:closing,memory,profile,checkedAt:Math.min(...lookup.map(r=>r.checkedAt)),previousQuoteId:memory.currentQuoteId,catalog,
       ...(!clarify.length?{handoff:{reason:catalog.length?'catalogo_listado':'informacao_nao_confirmada',summary:lookup.map(r=>r.line.label+': '+((r.items.map(p=>p.productId+' '+p.name).join(', ')||r.state)+(r.state==='partial'?' — conferir as demais opções na loja':''))).join('; '),quoteId:null,messageId:inbound.id}}:{})};
     await active();

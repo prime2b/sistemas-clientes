@@ -227,5 +227,18 @@ await core.run("UPDATE conversations SET status='bot' WHERE id=?",a34);
 await core.setting('ceci:memory:'+a34,{...a34Reply.result.memory,listClarifications:['[figurinha]'],pending:'[figurinha] (clarify); frontal a34 (partial)',nextAction:'Esclarecer o item pendente.'});
 await core.addMessage(a34,'user','Obrigado');const recovered=await core.chatReply(a34);assert.ok(recovered.handoff);assert.equal(recovered.result.catalog,undefined);assert.doesNotMatch(recovered.body,/figurinha|R\$|modelo/i);
 console.log('PASS: A34 regression — three exact prices in card and WhatsApp, one human handoff; unverified SKU only tracked internally.');
+// Replay the production exchange through generations, persisted state, cards
+// and the outgoing WhatsApp payload; the providers and customer are fixtures.
+const a37id=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified')",a37id,'Fragment fixture','5511000000037',Date.now());
+for(const [sku,name,price] of [[7301,'PELÍCULA SAMSUNG GALAXY A37 CERÂMICA',15.13],[7302,'CAPA SAMSUNG GALAXY A37 SILICONE',24.19],[7303,'CAPA SAMSUNG A34 SILICONE',11.11],[7304,'FRONTAL SAMSUNG A37',222.22]]){
+ goods.set(sku,[name,price]);await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',sku,name,name.toLowerCase(),'Peças','{}',Date.now());}
+await core.addMessage(a37id,'user','Bom dia');await core.addMessage(a37id,'assistant','Bom dia! Qual peça você precisa e para qual modelo?');
+await core.addMessage(a37id,'user','A37');const ask=await core.chatReply(a37id);assert.equal(ask.body,'Qual peça você precisa para o A37?');assert.equal(ask.handoff,false);await core.publishCeciReply(a37id,ask);
+await core.addMessage(a37id,'user','Película e capa');const complete=await core.chatReply(a37id);assert.equal(complete.handoff,true);
+assert.deepEqual(complete.card.items.map(i=>[i.productId,i.unitCents,i.requestLabel]),[[7301,1513,'película A37'],[7302,2419,'capa A37']]);
+const before37=sent.length;await core.publishCeciReply(a37id,complete);await core.publishCeciReply(a37id,complete).catch(e=>assert.match(e.message,/CECI_STOPPED/));assert.equal(sent.length,before37+1);
+const payload37=sent.at(-1).message;assert.match(payload37,/15,13/);assert.match(payload37,/24,19/);assert.doesNotMatch(payload37,/qual modelo|qual peça|falta identificar|pendente|A34|FRONTAL|\?/i);
+assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',a37id)).status,'human');
+console.log('PASS A37 WhatsApp exchange: remembers model, verifies both requests, exact cents in one grouped answer and one handoff');
 sqlite.close();
 console.log('PASS: production core, exact prices, memory, quotes, handoff, 24s model response, three-model discovery, resumable failure, refreshed pricing and no real sends in validation');
