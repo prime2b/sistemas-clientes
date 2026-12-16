@@ -36,3 +36,5 @@
 .cx-workspace .cx-queue-tabs .cx-tab-label{white-space:normal;line-height:1.2}
 .cx-workspace .cx-queue-tabs .cx-tab-count{min-width:1.2em;font-weight:600;font-variant-numeric:tabular-nums}
 .cx-workspace .cx-queue-tabs button:focus-visible{outline:2px solid #008069;outline-offset:1px}
+
+.cx-workspace .cx-owner .cx-assigned-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#176753;font-weight:600}

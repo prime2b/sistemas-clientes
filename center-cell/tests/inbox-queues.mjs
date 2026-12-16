@@ -10,7 +10,7 @@ const DB={prepare:q=>new Statement(q),batch:async ss=>{sql.exec('BEGIN');try{con
 globalThis.__centralFixture={DB};
 globalThis.fetch=()=>{throw Error('Unexpected network call')};
 const {inboxQueue}=await import('../lib/inbox-queues.ts');
-const {listSharedConversations}=await import('../lib/server/shared-inbox.ts');
+const {sharedPost,listSharedConversations}=await import('../lib/server/shared-inbox.ts');
 const {NATIVE_GREETING,NATIVE_GREETING_AUTHOR}=await import('../lib/ceci-session-policy.ts');
 const user={id:'fixture-user',displayName:'Ana',role:'admin'};
 const day=Date.UTC(2026,11,16,13),prior=day-86400000;
@@ -40,6 +40,26 @@ add('note',day+1000,'saved','Encaminhamento para a equipe: arquivo recebido.');a
 add('agent',day+1100,'accepted','Vou conferir.','','Equipe · WhatsApp');sql.prepare("UPDATE conversations SET claimed_at=? WHERE id='returning'").run(day+1100);assert.equal(await q(),'serving','human replied on the phone');
 sql.prepare("UPDATE conversations SET archived_at=? WHERE id='returning'").run(day);assert.equal(await q(),null);
 sql.prepare("UPDATE conversations SET status='closed',archived_at=0 WHERE id='returning'").run();assert.equal(await q(),null);
+// Use the real mutation handler. A confirmed claim and a subsequent refresh must agree for every viewer.
+const liveId=crypto.randomUUID();create(liveId,'human');
+const operators=['Jhessica','Eliza'].map((displayName,i)=>({role:'attendant',id:'owner-'+i,slot:i+1,displayName}));
+for(const op of operators)sql.prepare("INSERT INTO app_users(id,role,slot,username,email,display_name,password_hash,salt,created,updated) VALUES(?,'attendant',?,?,?,?, 'unused','unused',?,?)").run(op.id,op.slot,op.id,op.id+'@example.test',op.displayName,day,day);
+const act=async(op,action,more={})=>sharedPost(new Request('https://example.test/api/manage',{method:'POST'}),op,{action,id:liveId,...more});
+const snap=async(op)=>(await listSharedConversations(op)).find(c=>c.id===liveId);
+const check=async(op,action,extra={})=>{
+ const result=await act(op,action,extra);assert.equal(result.status,200);const {assignment}=await result.json(),loaded=await snap(op);
+ for(const k of ['id','status','assigned','assigned_user_id','ownerDisplayName','claimed_at','canRespond','isMine'])assert.equal(assignment[k],loaded[k],k);
+ return assignment;
+};
+const [firstOp,secondOp]=operators;
+assert.equal((await check(firstOp,'claimConversation')).ownerDisplayName,'Jhessica');
+assert.equal((await act(secondOp,'claimConversation')).status,409);assert.equal((await snap(secondOp)).canRespond,false);
+sql.prepare("UPDATE conversations SET assigned='' WHERE id=?").run(liveId);
+assert.equal((await check(firstOp,'claimConversation')).ownerDisplayName,'Jhessica','id-only assignment survives refresh');
+assert.equal((await check(firstOp,'assignConversation',{assigned:'Atendente 2'})).ownerDisplayName,'Eliza');
+assert.equal((await snap(secondOp)).isMine,true);
+assert.equal((await check(secondOp,'assignConversation',{assigned:''})).assigned_user_id,'');
+console.log('PASS authenticated claim, conflict, ID-only owner, transfer and release agree with the list for both operators.');
 create('old-open','human',prior);for(let i=0;i<511;i++)create('closed-'+i,'closed',day+10000+i);
 const open=(await listSharedConversations(user)).find(c=>c.id==='old-open');assert.equal(inboxQueue(open),'unanswered','open contacts do not disappear behind 500 newer closed chats');
 console.log('PASS real inbox query: initial/unread, real response, handoff, claim, transfer, return to queue, completed/archived, native greeting, same-day reset and high volume.');

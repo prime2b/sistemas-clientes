@@ -71,24 +71,33 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
   c=(await core.one('SELECT * FROM conversations WHERE id=?',conversationId))!;
   const ownName=user.role==='attendant'?cfg.team[(user.slot||1)-1]:user.displayName;
   const mine=c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===ownName;
+  // Return the same persisted identity the next inbox refresh will read.
+  const assignedResult=async()=>{
+   const row=await core.one(`SELECT c.id,c.status,c.assigned,c.assigned_user_id,c.claimed_at,
+    COALESCE(NULLIF(TRIM(u.display_name),''),c.assigned) AS ownerDisplayName
+    FROM conversations c LEFT JOIN app_users u ON u.id=c.assigned_user_id WHERE c.id=?`,conversationId);
+   if(!row)return json({error:'Atendimento não encontrado.'},404);
+   const isMine=row.assigned_user_id?row.assigned_user_id===user.id:!!row.assigned&&row.assigned===ownName;
+   return json({ok:true,assigned:row.ownerDisplayName,assignment:{...row,isMine,canRespond:isMine}});
+  };
   if(raw.action==='claimConversation'){
-   if(mine)return json({ok:true,assigned:user.displayName});
+   if(mine)return await assignedResult();
    if(c.status==='closed')return json({error:'Reabra o atendimento antes de assumir.'},409);
    if((c.assigned||c.assigned_user_id)&&user.role!=='admin')return json({error:'Outra pessoa já assumiu esta conversa.'},409);
    const result=await core.run("UPDATE conversations SET status='human',assigned=?,assigned_user_id=?,claimed_at=?,updated=? WHERE id=? AND status!='closed' AND (assigned_user_id=? OR (assigned_user_id='' AND assigned='') OR ?='admin')",ownName,user.id,now,now,conversationId,user.id,user.role);
    if(!result.meta.changes)return json({error:'A conversa foi assumida por outra pessoa. Atualize a fila.'},409);
-   await core.addMessage(conversationId,'note',user.displayName+' assumiu o atendimento.');return json({ok:true,assigned:user.displayName});
+   await core.addMessage(conversationId,'note',user.displayName+' assumiu o atendimento.');return await assignedResult();
   }
   if(raw.action==='deleteConversation'&&user.role!=='admin')return json({error:'Somente o administrador pode excluir uma conversa definitivamente.'},403);
   if(!mine&&user.role!=='admin')return json({error:'Assuma a conversa antes de realizar esta ação.'},409);
   if(['message','quote','sendQuote'].includes(raw.action)&&!mine)return json({error:'Assuma o atendimento para responder ou montar o orçamento.'},409);
   if(raw.action==='assignConversation'||raw.action==='conversation'&&typeof raw.assigned==='string'&&raw.assigned!==c.assigned){
    const name=z.string().max(60).parse(raw.assigned);const slot=cfg.team.indexOf(name)+1;
-   if(!name&&raw.status==='bot'){}else if(!name){await core.run("UPDATE conversations SET assigned='',assigned_user_id='',status='human',claimed_at=0,updated=? WHERE id=?",now,conversationId);await core.addMessage(conversationId,'note',user.displayName+' devolveu o atendimento à fila compartilhada.');return json({ok:true});}else{
+   if(!name&&raw.status==='bot'){}else if(!name){await core.run("UPDATE conversations SET assigned='',assigned_user_id='',status='human',claimed_at=0,updated=? WHERE id=?",now,conversationId);await core.addMessage(conversationId,'note',user.displayName+' devolveu o atendimento à fila compartilhada.');return await assignedResult();}else{
     const target=slot>0?await core.one("SELECT id,display_name FROM app_users WHERE slot=? AND role='attendant' AND active=1",slot):null;
     if(!target)return json({error:'Atendente não está com acesso ativo.'},409);
     await core.run("UPDATE conversations SET assigned=?,assigned_user_id=?,status='human',claimed_at=?,updated=? WHERE id=?",name,target.id,now,now,conversationId);
-    await core.addMessage(conversationId,'note',user.displayName+' transferiu o atendimento para '+target.display_name+'.');return json({ok:true,assigned:target.display_name});
+    await core.addMessage(conversationId,'note',user.displayName+' transferiu o atendimento para '+target.display_name+'.');return await assignedResult();
    }
   }
   if(raw.action==='conversation'){

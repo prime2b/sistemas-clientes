@@ -1,6 +1,6 @@
 {
-  "version": 114,
-  "sourceCommit": "099ba69b1fd0aeeb733f4752bf86893e758fd386",
-  "release": "Filas do chat: Atendendo, Não atendidas e Aguardando atendimento",
+  "version": 115,
+  "sourceCommit": "534baa923305ccbc18751d25efd0a82ded70b39c",
+  "release": "Exibir a atribuição confirmada e o nome da atendente na lista de conversas",
   "date": "2026-12-16"
 }

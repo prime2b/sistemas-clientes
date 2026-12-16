@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 114.
-- Commit de origem: `099ba69b1fd0aeeb733f4752bf86893e758fd386`.
+- Sites: versão 115.
+- Commit de origem: `534baa923305ccbc18751d25efd0a82ded70b39c`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Atribuição na lista de conversas
+
+A etiqueta usa o perfil vinculado à conversa ao assumir ou transferir. A atribuição confirmada aparece na lista de imediato e uma atualização anterior não pode sobrescrevê-la.
 
 ## Filas do atendimento
 

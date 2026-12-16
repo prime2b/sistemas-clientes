@@ -6,3 +6,8 @@ export function signedReply(displayName:string, body:string):string {
   if(lead && lead[1].trim().localeCompare(name,'pt-BR',{sensitivity:'base'})===0)return body;
   return '*'+name+':*\n'+body;
 }
+
+type ConversationOwner={assigned?:string;assigned_user_id?:string;ownerDisplayName?:string};
+export const hasAssignedAttendant=(c:ConversationOwner)=>!!(c.assigned_user_id?.trim()||c.assigned?.trim());
+export const attendantName=(c:ConversationOwner)=>hasAssignedAttendant(c)?c.ownerDisplayName?.trim()||c.assigned?.trim()||'':'';
+export const assignmentLabel=(name:string)=>'Atribuída para atendente'+(name?': '+name:'');
