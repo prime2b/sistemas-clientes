@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 112.
-- Commit de origem: `fb0b58c8b94f4de740009216b1b0fcc6648208b0`.
+- Sites: versão 113.
+- Commit de origem: `74acb58edf8a0b4d6ca6fa2247e4fb0653a16974`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Identificação da atendente
+
+A conversa mostra a responsável atual e preserva o nome de quem enviou cada resposta. Respostas de texto e orçamentos enviados pela central levam a assinatura do perfil no WhatsApp.
 
 ## Pesquisa de peças e leitura direta do catálogo
 

@@ -27,3 +27,5 @@
 @media(prefers-reduced-motion:reduce){.cx-workspace *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 .cx-row-wrap{position:relative}.cx-row-wrap>.cx-row-more{position:absolute;right:13px;top:32px;background:transparent;border:0;z-index:2;border-radius:3px}.cx-row-wrap:hover>.cx-row-more,.cx-row-wrap:focus-within>.cx-row-more{opacity:1}.cx-row-wrap:hover .cx-row-second,.cx-row-wrap:focus-within .cx-row-second{padding-right:21px}.cx-workspace .cx-message-popup{position:absolute;z-index:32;right:0;top:28px;width:185px;background:#fff;color:#111b21;padding:5px;border:1px solid #e9edef;border-radius:7px;box-shadow:0 3px 15px #0b141a2b}.cx-message-popup button{display:flex;align-items:center;gap:7px;width:100%;padding:10px 9px;text-align:left;font-size:13px;border-radius:4px}.cx-message-popup button:hover{background:#f0f2f5}
+
+.cx-workspace .cx-chat-header .cx-chat-identity .cx-claimed-by{font-weight:600;color:#176753}

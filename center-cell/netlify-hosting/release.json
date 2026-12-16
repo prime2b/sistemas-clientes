@@ -1,6 +1,6 @@
 {
-  "version": 112,
-  "sourceCommit": "fb0b58c8b94f4de740009216b1b0fcc6648208b0",
-  "release": "Revalidar pedidos de peças no inventário e evitar falsos negativos na cotação",
+  "version": 113,
+  "sourceCommit": "74acb58edf8a0b4d6ca6fa2247e4fb0653a16974",
+  "release": "Identificar a atendente no atendimento e nas respostas da central",
   "date": "2026-12-16"
 }

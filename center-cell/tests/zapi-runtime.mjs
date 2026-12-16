@@ -125,7 +125,8 @@ console.log('PASS inbound: authenticated instance, echo/group/edit filtering, in
 const manage=await import('../app/api/manage/route.ts'),humanBefore=sends.length;
 assert.equal((await manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:adminHeaders,body:JSON.stringify({action:'claimConversation',id:c.id})}))).status,200);
 const humanResponse=await manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:adminHeaders,body:JSON.stringify({action:'message',id:c.id,role:'agent',body:'Vou concluir a compra com você.'})}));
-assert.equal(humanResponse.status,200,await humanResponse.text());assert.equal(sends.length,humanBefore+1);assert.equal(sends.at(-1).message,'Vou concluir a compra com você.');
+assert.equal(humanResponse.status,200,await humanResponse.text());assert.equal(sends.length,humanBefore+1);assert.equal(sends.at(-1).message,'*Fixture:*\nVou concluir a compra com você.');assert.equal((await core.one("SELECT author_name,body FROM messages WHERE conversation_id=? AND role='agent' ORDER BY rowid DESC LIMIT 1",c.id)).body,'Vou concluir a compra com você.');
+const {signedReply}=await import('../lib/attendant-identity.ts');assert.equal(signedReply('Jhessica','*JHESSICA:*\nOlá!'),'*JHESSICA:*\nOlá!');
 console.log('PASS actual operator route: authenticated shared-inbox response goes through Z-API after human assignment');
 // Reported screenshot: a number with an old human reply must not remain owned forever.
 async function previousSession(suffix,status,old=true,recentClaim=false){

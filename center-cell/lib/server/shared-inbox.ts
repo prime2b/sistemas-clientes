@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {quoteMessage} from '../chat-cards';
 import {prepareQuote,centerCellPolicy} from '../erp/quote';
 import * as zapi from './zapi';
+import {signedReply} from '../attendant-identity';
 type Row=Record<string,any>;
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'no-store'}});
 const uuid=z.string().uuid(),profile=z.enum(['lojista','consumidor_final','nao_identificado']);
@@ -11,14 +12,16 @@ const items=z.array(z.object({productId:z.number().int().positive(),quantity:z.n
 export const sharedActions=new Set(['claimConversation','readConversation','assignConversation','conversation','archiveConversation','deleteConversation','deleteMessage','quote','sendQuote','message']);
 export async function listSharedConversations(user:AppUser):Promise<Row[]>{
  const rows=await core.all(`SELECT c.*,
- (SELECT body FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role!='note' ORDER BY rowid DESC LIMIT 1) AS preview,
+ last_public.body AS preview, last_public.role AS lastMessageRole, last_public.author_name AS lastMessageAuthor,
+ COALESCE(NULLIF(TRIM(assignee.display_name),''),c.assigned) AS ownerDisplayName,
  (SELECT id FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='user' ORDER BY rowid DESC LIMIT 1) AS lastUserId,
- (SELECT role FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role!='note' ORDER BY rowid DESC LIMIT 1) AS lastMessageRole,
  (SELECT MAX(created) FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='agent') AS lastAgentAt,
  (SELECT body FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='note' AND body LIKE '%Encaminhamento%' ORDER BY rowid DESC LIMIT 1) AS handoffNote,
  (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.role='user' AND m.deleted_at=0 AND m.rowid>COALESCE(r.last_read_seq,0)) AS unreadCount,
  COALESCE(r.forced_unread,0) AS forcedUnread
- FROM conversations c LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.user_id=? WHERE c.channel!='test' ORDER BY c.updated DESC LIMIT 500`,user.id);
+ FROM conversations c LEFT JOIN app_users assignee ON assignee.id=c.assigned_user_id
+ LEFT JOIN messages last_public ON last_public.rowid=(SELECT m.rowid FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at=0 AND m.role!='note' ORDER BY m.rowid DESC LIMIT 1)
+ LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.user_id=? WHERE c.channel!='test' ORDER BY c.updated DESC LIMIT 500`,user.id);
  const cfg=await core.config(),name=user.role==='attendant'?cfg.team[(user.slot||1)-1]:user.displayName;
  return rows.map(c=>({...c,isMine:c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===name,canRespond:c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===name}));
 }
@@ -64,12 +67,12 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
   const ownName=user.role==='attendant'?cfg.team[(user.slot||1)-1]:user.displayName;
   const mine=c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===ownName;
   if(raw.action==='claimConversation'){
-   if(mine)return json({ok:true,assigned:c.assigned});
+   if(mine)return json({ok:true,assigned:user.displayName});
    if(c.status==='closed')return json({error:'Reabra o atendimento antes de assumir.'},409);
    if((c.assigned||c.assigned_user_id)&&user.role!=='admin')return json({error:'Outra pessoa já assumiu esta conversa.'},409);
    const result=await core.run("UPDATE conversations SET status='human',assigned=?,assigned_user_id=?,claimed_at=?,updated=? WHERE id=? AND status!='closed' AND (assigned_user_id=? OR (assigned_user_id='' AND assigned='') OR ?='admin')",ownName,user.id,now,now,conversationId,user.id,user.role);
    if(!result.meta.changes)return json({error:'A conversa foi assumida por outra pessoa. Atualize a fila.'},409);
-   await core.addMessage(conversationId,'note',user.displayName+' assumiu o atendimento.');return json({ok:true,assigned:ownName});
+   await core.addMessage(conversationId,'note',user.displayName+' assumiu o atendimento.');return json({ok:true,assigned:user.displayName});
   }
   if(raw.action==='deleteConversation'&&user.role!=='admin')return json({error:'Somente o administrador pode excluir uma conversa definitivamente.'},403);
   if(!mine&&user.role!=='admin')return json({error:'Assuma a conversa antes de realizar esta ação.'},409);
@@ -77,10 +80,10 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
   if(raw.action==='assignConversation'||raw.action==='conversation'&&typeof raw.assigned==='string'&&raw.assigned!==c.assigned){
    const name=z.string().max(60).parse(raw.assigned);const slot=cfg.team.indexOf(name)+1;
    if(!name&&raw.status==='bot'){}else if(!name){await core.run("UPDATE conversations SET assigned='',assigned_user_id='',status='human',claimed_at=0,updated=? WHERE id=?",now,conversationId);await core.addMessage(conversationId,'note',user.displayName+' devolveu o atendimento à fila compartilhada.');return json({ok:true});}else{
-    const target=slot>0?await core.one("SELECT id FROM app_users WHERE slot=? AND role='attendant' AND active=1",slot):null;
+    const target=slot>0?await core.one("SELECT id,display_name FROM app_users WHERE slot=? AND role='attendant' AND active=1",slot):null;
     if(!target)return json({error:'Atendente não está com acesso ativo.'},409);
     await core.run("UPDATE conversations SET assigned=?,assigned_user_id=?,status='human',claimed_at=?,updated=? WHERE id=?",name,target.id,now,now,conversationId);
-    await core.addMessage(conversationId,'note',user.displayName+' transferiu o atendimento para '+name+'.');return json({ok:true,assigned:name});
+    await core.addMessage(conversationId,'note',user.displayName+' transferiu o atendimento para '+target.display_name+'.');return json({ok:true,assigned:target.display_name});
    }
   }
   if(raw.action==='conversation'){
@@ -114,12 +117,12 @@ export async function sharedPost(request:Request,user:AppUser,raw:Row):Promise<R
    if(await core.one("SELECT id FROM messages WHERE conversation_id=? AND json_valid(card_data) AND json_extract(card_data,'$.id')=?",conversationId,quoteId))return json({error:'Este orçamento já foi enviado.'},409);
    const original=JSON.parse(saved.data),fresh=await prepareQuote(await core.erp(),original.lines.map((p:Row)=>({productId:p.productId,quantity:p.quantity})),centerCellPolicy(c.profile));
    if(fresh.totalCents!==original.totalCents||fresh.lines.some((p,i)=>p.unitCents!==original.lines[i]?.unitCents))return json({error:'Os valores mudaram. Gere o orçamento novamente antes de enviar.'},409);
-   const formatted=quoteMessage(quoteId,fresh,c.profile);const providerMessageId=['whatsapp','whatsapp_web'].includes(c.channel)?await core.sendWhatsapp(c,formatted.body):undefined;
+   const formatted=quoteMessage(quoteId,fresh,c.profile);const providerMessageId=['whatsapp','whatsapp_web'].includes(c.channel)?await core.sendWhatsapp(c,signedReply(user.displayName,formatted.body)):undefined;
    await core.addMessage(conversationId,'agent',formatted.body,'accepted',undefined,formatted.card,{id:user.id,name:user.displayName},providerMessageId);return json({ok:true});
   }
   if(raw.action==='message'){
    const role=z.enum(['agent','note']).parse(raw.role),body=z.string().trim().min(1).max(4000).parse(raw.body);
-   const providerMessageId=role==='agent'&&['whatsapp','whatsapp_web'].includes(c.channel)?await core.sendWhatsapp(c,body):undefined;
+   const providerMessageId=role==='agent'&&['whatsapp','whatsapp_web'].includes(c.channel)?await core.sendWhatsapp(c,signedReply(user.displayName,body)):undefined;
    await core.addMessage(conversationId,role,body,role==='agent'?'accepted':'saved',undefined,undefined,{id:user.id,name:user.displayName},providerMessageId);return json({ok:true});
   }
   return json({error:'Ação indisponível.'},400);
