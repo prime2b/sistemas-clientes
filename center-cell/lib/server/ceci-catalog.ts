@@ -1,4 +1,4 @@
-import {pieceFamily,galaxyScreenRequest,exactLineMatch,indexHints,purchaseText} from './ceci-piece-list.ts';
+import {pieceFamily,structuredCatalogRequest,exactLineMatch,indexHints,purchaseText} from './ceci-piece-list.ts';
 import {classifyProduct} from '../erp/catalog-classification.ts';
 import {productSearchPlan,productSearchScore} from '../erp/product-search.ts';
 const normalizeQuery=(query:string)=>query.replace(/\b(telas|frontais|baterias)\b/gi,word=>({telas:'tela',frontais:'frontal',baterias:'bateria'})[word.toLowerCase()]||word);
@@ -19,7 +19,7 @@ function modelsIn(value:string){
 /** Exact model matching matters: an iPhone 12 Pro alone is not an iPhone 12 item. */
 function genericAccessory(query:string){return /\b(?:cabo|cabos|carregador|adaptador|kit|chave)\b/i.test(query)&&/\b(?:usb|iphone|type[- ]?c|tipo[- ]?c|lightning|precis[aã]o)\b/i.test(query)&&modelsIn(query).length===0;}
 export function catalogMatcher(query:string,allowGeneric=false){
-  const screen=galaxyScreenRequest(query);
+  const screen=structuredCatalogRequest(query);
   if(screen)return (name:string)=>exactLineMatch(screen,name,0);
   const plan=productSearchPlan(normalizeQuery(query));
   const requested=modelsIn(query),askedFamily=pieceFamily(query);
@@ -37,7 +37,7 @@ export function catalogMatcher(query:string,allowGeneric=false){
 export function matchesCatalogRequest(query:string,name:string,allowGeneric=false){return catalogMatcher(query,allowGeneric)(name);}
 
 export function catalogSearchTerms(query:string,allowGeneric=false){
-  const screen=galaxyScreenRequest(query);if(screen)return [indexHints(screen)];
+  const screen=structuredCatalogRequest(query);if(screen)return [indexHints(screen)];
   const plan=productSearchPlan(normalizeQuery(query));
   if(plan.tokens.length<2||modelsIn(query).length!==1&&!(allowGeneric&&genericAccessory(query)))throw new Error('SPECIFIC_MODEL_REQUIRED');
   return plan.groups;
@@ -57,7 +57,7 @@ export function commercialProfileEvidence(messages:DialogueMessage[]){
 export function initialCatalogQuery(messages:DialogueMessage[],shortFlow=false){
   const user=messages.filter(message=>message.role==='user');
   const current=purchaseText(messages.slice(messages.findLastIndex(m=>m.role!=='user')+1).map(m=>m.body).join('\n'));
-  if(shortFlow&&galaxyScreenRequest(current))return current;
+  if(shortFlow&&structuredCatalogRequest(current))return current;
   const latest=shortFlow?'quero '+user.slice(-5).map(m=>m.body).join(' ').replace(/\b(?:\d+|duas?|tr[eê]s|quatro|cinco)\s+(?:unidades?|pe[cç]as?)\b/gi,''):user.at(-1)?.body||'';
   const profileAnswer=commercialProfileEvidence(messages)!==null;
   const recent=shortFlow?latest:profileAnswer?user.slice(-5).map(message=>message.body).join(' '):latest;

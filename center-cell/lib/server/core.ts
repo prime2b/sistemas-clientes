@@ -1,4 +1,5 @@
-import {planPieces,catalogFollowupLines,resolvePieces,indexHints,purchaseText,pieceLabel,askMissing} from './ceci-piece-list';
+import {discoverCatalogNames} from '../erp/catalog-discovery';
+import {planPieces,catalogFollowupLines,resolvePieces,exactLineMatch,indexHints,purchaseText,pieceLabel,askMissing} from './ceci-piece-list';
 import {openingGreeting,CECI_ACTIVATION_POLICY,CECI_ACTIVATION_POLICY_KEY} from './ceci-policy';
 import {selectAttendantIndex} from '../attendant-routing';
 import {automaticEvidence} from './playground-evidence';
@@ -271,12 +272,13 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     if(presented&&valid)quotePresentedAt=Number(presented.created);else memory.currentQuoteId='';
   }
   const introduced=memory.introduced||!!await one("SELECT id FROM messages WHERE conversation_id=? AND rowid>=? AND role IN ('assistant','agent') AND deleted_at=0 AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id!='whatsapp-auto-greeting' LIMIT 1",id,session?.day?sessionStart:0);
-  const listCatalog=async(query:string)=>{
+  const discover=(predicates:((name:string,id:number)=>boolean)[],deadline:number)=>discoverCatalogNames(predicates,async(n,signal)=>(await client()).inventory({page:n,limit:300,signal}),deadline,active);
+  const loadCatalog=async(query:string)=>{
     const candidates=await catalogCandidates(query,dailyCatalog),matches=catalogMatcher(query,dailyCatalog);
     const service=await client();
     const items:CatalogItem[]=[];
     let checkedAt=Date.now();
-    for(let index=0;index<candidates.length;index+=8){
+    const verify=async(candidates:{id:number;name:string}[])=>{for(let index=0;index<candidates.length;index+=8){
       await active();
       const batch=await Promise.all(candidates.slice(index,index+8).map(async candidate=>{
         try{
@@ -290,10 +292,19 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
         }catch{return {productId:candidate.id,name:candidate.name,stock:null,unitCents:null,status:'unconfirmed' as const};}
       }));
       items.push(...batch);
+    }};
+    await verify(candidates);
+    if(!items.some(item=>item.status==='available')){
+      const wider=await discover([matches],Math.min(replyStarted+14500,Date.now()+4500));
+      const known=new Set(items.map(i=>i.productId));
+      const extra=wider.hits.filter(h=>!known.has(h.id));await verify(extra);
+      if(!wider.complete&&!items.some(i=>i.status==='available'))throw new Error('ERP_SEARCH_INCOMPLETE');
     }
-    await audit('catalog',{query,items,total:candidates.length,checkedAt});
-    return {items,total:candidates.length,checkedAt};
+    await audit('catalog',{query,items,total:items.length,checkedAt});
+    return {items,total:items.length,checkedAt};
   };
+  const catalogReads=new Map<string,ReturnType<typeof loadCatalog>>();
+  const listCatalog=(query:string)=>{const key=query.trim().toLowerCase();let found=catalogReads.get(key);if(!found){found=loadCatalog(query);catalogReads.set(key,found);}return found;};
   // This path runs before the one-product prefetch and before any model may hand off.
   // After a catalog handoff, handle only the new price requests since the last answer.
   const afterQueue=Number(session?.catalogSince||0);
@@ -320,18 +331,28 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
       if(!result){result=all('SELECT id,name FROM products WHERE search LIKE ? ORDER BY name,id',sqlLike(hint)).then(rows=>rows.map(r=>({id:Number(r.id),name:String(r.name)})));indexReads.set(hint,result);}
       return result;
     };
-    const lookup=await resolvePieces(lines,{active,deadline:Math.min(replyStarted+9000,Date.now()+9500),
-      find:async line=>{const hint=indexHints(line)[0];return hint?candidatesFor(hint):[];},
-      read:async sku=>{const found=await (await client()).product(sku);if(!found)return null;return {...productForQuote(found.item,centerCellPolicy(profile)),at:found.checkedAt};}
-    });
+    const readSku=async(sku:number)=>{const found=await (await client()).product(sku);if(!found)return null;return {...productForQuote(found.item,centerCellPolicy(profile)),at:found.checkedAt};};
+    const lookup=await resolvePieces(lines,{active,deadline:Math.min(replyStarted+9000,Date.now()+9500),find:async line=>{const hint=indexHints(line)[0];return hint?candidatesFor(hint):[];},read:readSku});
+    const missing=lookup.filter(row=>!row.items.length&&!row.line.sku&&!row.line.unclear);
+    if(missing.length){
+      const deadline=Math.min(replyStarted+14500,Date.now()+8000);
+      const checks=missing.map(({line})=>{const digit=line.device.match(/\d+/)?.[0];return (name:string,id:number)=>(!digit||name.includes(digit))&&exactLineMatch(line,name,id);});
+      const live=await discover(checks,deadline-2400);
+      const refreshed=await resolvePieces(missing.map(r=>r.line),{active,deadline,find:async()=>live.hits,read:readSku});
+      for(const [i,r] of missing.entries()){
+        const f=refreshed[i],uncertain=!live.complete||r.state==='unverified'||f.state==='unverified';
+        if(f.items.length){Object.assign(r,f,{state:uncertain?'partial':f.state});continue;}
+        r.state=uncertain?'unverified':f.state==='unavailable'||r.state==='unavailable'?'unavailable':'not_found';
+      }
+    }
     const notes:string[]=[],clarify:string[]=[],catalog:CatalogItem[]=[];
     for(const r of lookup){
       const label=pieceLabel(r.line.label);
       catalog.push(...r.items.map(p=>lookup.length===1?p:{...p,requestLabel:label}));
       if(r.state==='clarify')clarify.push(r.line.label);
-      if(r.state==='not_found')notes.push('Não encontrei uma opção para '+label+'.');
+      if(r.state==='not_found')notes.push(r.line.family==='button'?'Ainda não confirmei o código de '+label+' no catálogo.':'Não encontrei uma opção para '+label+' pelo nome no catálogo.');
       if(r.state==='unavailable')notes.push('Para '+label+', não encontrei uma opção disponível agora.');
-      if(r.state==='unverified')notes.push('Ainda não consegui confirmar o preço de '+label+'.');
+      if(r.state==='unverified')notes.push('Ainda não consegui confirmar o preço e a disponibilidade de '+label+'.');
       await audit('catalog',{query:label,items:r.items,total:r.items.length,checkedAt:r.checkedAt});
     }
     memory.introduced=true;memory.lastOptions=[...new Set(catalog.map(p=>p.productId))];mergeProducts(memory,catalog.map(p=>({id:p.productId,name:p.name})));

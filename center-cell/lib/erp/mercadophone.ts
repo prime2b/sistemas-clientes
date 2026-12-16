@@ -38,7 +38,7 @@ export class MercadoPhone {
     if (!key?.trim()) throw new ErpError('API_KEY_REQUIRED');
     this.#key = key.trim(); this.#fetch = fetchImpl;
   }
-  async #get(path: string, query: Record<string, string | number> = {}): Promise<RawItem> {
+  async #get(path: string, query: Record<string, string | number> = {}, signal?:AbortSignal): Promise<RawItem> {
     const url = new URL(path, ORIGIN);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value));
     let response: Response;
@@ -46,7 +46,7 @@ export class MercadoPhone {
       response = await this.#fetch(url, {
         // Sites runs on Cloudflare Workers. Use the runtime-compatible default
         // redirect behavior; every allowed path still starts from the fixed ERP origin.
-        method: 'GET', signal: AbortSignal.timeout(30000),
+        method: 'GET', signal: signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000),
         headers: { 'X-API-Key': this.#key, 'X-Unit-Id': String(STORE_ID), Accept: 'application/json' }
       });
     } catch (error) {
@@ -71,9 +71,9 @@ export class MercadoPhone {
     this.#connected = true;
     return { id: STORE_ID, name: store.name };
   }
-  async #page(path: string, query: Record<string, string | number>): Promise<Page> {
+  async #page(path: string, query: Record<string, string | number>, signal?:AbortSignal): Promise<Page> {
     if (!this.#connected) throw new ErpError('CONNECT_FIRST');
-    const data = await this.#get(path, query);
+    const data = await this.#get(path, query, signal);
     if (!Array.isArray(data.items) || !data.items.every(object)
       || !Number.isSafeInteger(data.total) || Number(data.total) < 0
       || !positive(data.page) || !positive(data.limit)
@@ -82,7 +82,7 @@ export class MercadoPhone {
     }
     return data as Page;
   }
-  async inventory(options: { page?: number; limit?: number; codigoProduto?: string; tipoProdutoId?: number } = {}): Promise<Page> {
+  async inventory(options: { page?: number; limit?: number; codigoProduto?: string; tipoProdutoId?: number; signal?:AbortSignal } = {}): Promise<Page> {
     const { page = 1, limit = 100, codigoProduto, tipoProdutoId } = options;
     if (!positive(page) || !positive(limit) || limit > 300) throw new ErpError('INVALID_PAGINATION');
     const query: Record<string, string | number> = { page, limit };
@@ -94,7 +94,7 @@ export class MercadoPhone {
       if (!positive(tipoProdutoId)) throw new ErpError('INVALID_PRODUCT_TYPE');
       query.tipoProdutoId = tipoProdutoId;
     }
-    return this.#page('/api/v1/inventory', query);
+    return this.#page('/api/v1/inventory', query, options.signal);
   }
   async customers(options: { page?: number; limit?: number; telefone?: string } = {}): Promise<Page> {
     const { page = 1, limit = 20, telefone } = options;

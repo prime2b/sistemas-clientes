@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {discoverCatalogNames} from '../lib/erp/catalog-discovery.ts';
+const names=Array.from({length:602},(_,i)=>({id:i+1,nome:i===599?'FRONTAL MOTO G06':i===601?'TECLA EXTERNA A34':'OUTRO'}));
+const page=n=>({page:n,limit:300,total:names.length,items:names.slice((n-1)*300,n*300)});
+const match=[n=>n.includes('G06'),n=>n.includes('A34')];
+const find=fetch=>discoverCatalogNames(match,fetch,Date.now()+4500,async()=>{});
+const calls=[];const full=await find(async n=>{calls.push(n);return page(n);});assert.equal(full.complete,true);assert.deepEqual(calls,[1,2,3]);assert.deepEqual(full.hits.map(x=>x.id),[600,602]);
+const broken=await find(async n=>{if(n===2)throw Error('fixture');return page(n);});assert.equal(broken.complete,false);assert.deepEqual(broken.hits.map(x=>x.id),[602]);
+const incomplete=await find(async n=>({...page(n),total:9999}));assert.equal(incomplete.complete,false);
+const dup=await find(async n=>n===2?{...page(n),items:page(1).items}:page(n));assert.equal(dup.complete,false);
+console.log('PASS direct inventory discovery: later pages, partial provider failure, truncated total and overlapping pages.');

@@ -255,5 +255,27 @@ for(const [text,expected] of [['Frontal do a14',[4184733,4184757,4199148]],['Fro
  assert.doesNotMatch(sent.at(-1).message,/não localizei|sem estoque|40 unidades|0,01|BATERIA/i);
 }
 console.log('PASS A14: three actual catalog titles, exact fresh fixture prices, current-day request, explicit 4G, no false shortage or stock counts in provider payload.');
+// Two WhatsApp bubbles, two unrelated brands. Listing prices are intentionally
+// wrong: the customer must only receive the subsequent exact SKU prices.
+const wesleyStock=[[82061,'FRONTAL MOTO G06 S/A LCD',98.21],[82062,'DISPLAY MOTOROLA G06 OLED',127.52],[82034,'TECLAS EXTERNAS POWER E VOLUME SAMSUNG A34',16.37],[82063,'FRONTAL MOTO G6',1],[82064,'FRONTAL MOTO G06 POWER',2],[82035,'FLEX BOTAO INTERNO A34',3],[82036,'TECLA EXTERNA A34S',4],[82037,'CAMERA FRONTAL MOTO G06',5]];
+for(const [sku,name,price] of wesleyStock){goods.set(sku,[name,price]);await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',sku,name,name.toLowerCase(),'Peças','{}',Date.now());}
+const wrapped=globalThis.fetch;let pageReads=0,offline=false,onlyFlex=false;const skuReads=[];
+globalThis.fetch=async(input,init)=>{const u=new URL(String(input));if(u.hostname==='platform.mercadophone.tech'&&u.pathname.endsWith('/inventory')){
+ if(!u.searchParams.has('codigoProduto')){pageReads++;if(offline)return Response.json({message:'offline'},{status:503});const rows=onlyFlex?[...wesleyStock.filter(([id])=>id!==82034),[4121091,'FLEX POWER SAMSUNG A34/A54']]:wesleyStock;return Response.json({items:rows.map(([id,nome])=>({id,nome,valorVenda:1})),page:1,total:rows.length,limit:300});}
+ skuReads.push(Number(u.searchParams.get('codigoProduto')));}return wrapped(input,init);};
+for(const mode of ['indexed','partial-index','no-index','other-part-only','offline']){
+ if(mode==='partial-index')await core.run('DELETE FROM products WHERE id=82034');
+ if(mode==='no-index')await core.run('DELETE FROM products WHERE id IN (82061,82062)');
+ onlyFlex=mode==='other-part-only';
+ if(mode==='offline'){offline=true;const name=wesleyStock[0][1];await core.run('INSERT INTO products(id,name,search,category,data,synced) VALUES(?,?,?,?,?,?)',82061,name,name.toLowerCase(),'Peças','{}',Date.now());}
+ pageReads=0;skuReads.length=0;const id=crypto.randomUUID();await core.run("INSERT INTO conversations(id,name,phone,channel,profile,status,updated,customer_status) VALUES(?,?,?,'whatsapp_web','lojista','bot',?,'verified')",id,'Wesley fixture','5511000000606',Date.now());
+ for(const t of ['Bom dia tem frontal do moto G 06','Eo botão externo do a34'])await core.addMessage(id,'user',t);
+ const response=await core.chatReply(id);assert.ok(response?.handoff);await core.publishCeciReply(id,response);
+ assert.deepEqual(response.card.items.map(i=>[i.productId,i.unitCents]).sort((a,b)=>a[0]-b[0]),mode==='offline'?[[82061,9821]]:onlyFlex?[[82061,9821],[82062,12752]]:[[82034,1637],[82061,9821],[82062,12752]]);
+ assert.equal(pageReads,mode==='indexed'?0:1,mode);assert.ok(response.card.items.every(i=>skuReads.includes(i.productId)));
+ const payload=sent.at(-1).message;assert.doesNotMatch(payload,/não encontrei|sem estoque|bom dia tem|eo bot|19 unidades|G06 POWER|A34S|INTERNO/i);if(offline)assert.match(payload,/não consegui confirmar.*A34/i);if(onlyFlex){assert.match(payload,/não confirmei o código de botão externo do A34/i);assert.doesNotMatch(payload,/FLEX POWER|4121091/);}
+}
+globalThis.fetch=wrapped;
+console.log('PASS Wesley quote: two messages, exact SKUs and cents, one shared direct inventory lookup on miss; confirmed screen stays visible on a provider failure.');
 sqlite.close();
 console.log('PASS: production core, exact prices, memory, quotes, handoff, 24s model response, three-model discovery, resumable failure, refreshed pricing and no real sends in validation');

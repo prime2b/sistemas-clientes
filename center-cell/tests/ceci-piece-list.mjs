@@ -46,3 +46,13 @@ assert.deepEqual(pairs(dialogue('?Qual peça você precisa para o A37?','Pelícu
 assert.deepEqual(pairs([...dialogue('A37'),{role:'agent',body:'Qual peça você precisa?'},...dialogue('Película e capa')]), [['film',''],['case','']]);
 const qualified=planPieces(dialogue('Galaxy A15 5G','?Qual peça precisa?','película de cerâmica e capa de silicone'));assert.deepEqual(qualified.map(r=>r.qualifiers),[['ceramica','5g'],['silicone','5g']]);
 console.log('PASS fragmented requests: model first/last, intervening questions, partial repeat, multiple devices, human and quote boundaries');
+
+// These four names are from the synced Center Cell catalog. No sample prices
+// are used for the matching test; the runtime spec checks fresh SKU reads.
+const [g06,a34key]=plan('Bom dia tem frontal do moto G 06','Eo botão externo do a34');
+for(const name of ['FRONTAL MOTO G06 S/A DIAMONDS','FRONTAL MOTO G06 C/A CHINA','FRONTAL MOTO G06 C/A ASUGAR PREMIUM','FRONTAL MOTO G06 S/A ASUGAR PREMIUM']){
+ assert.ok(exactLineMatch(g06,name,1),name);assert.ok(matchesCatalogRequest('frontal Motorola G 06',name));
+}
+for(const name of ['FRONTAL MOTO G6','FRONTAL MOTO G60','FRONTAL MOTO G06 POWER','CAMERA FRONTAL MOTO G06'])assert.equal(exactLineMatch(g06,name,1),false,name);
+for(const name of ['TECLA EXTERNA SAMSUNG A34','KIT DE BOTÕES EXTERNOS PARA GALAXY A34'])assert.ok(exactLineMatch(a34key,name,1),name);
+for(const name of ['FLEX POWER A34','BOTÃO INTERNO A34','TECLA EXTERNA A34S','TECLA EXTERNA OPPO A34'])assert.equal(exactLineMatch(a34key,name,1),false,name);

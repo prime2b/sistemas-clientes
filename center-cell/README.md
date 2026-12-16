@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 111.
-- Commit de origem: `fc2e563cd9ecfbb70c4041e7cfac52a03f06ca5f`.
+- Sites: versão 112.
+- Commit de origem: `fb0b58c8b94f4de740009216b1b0fcc6648208b0`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Pesquisa de peças e leitura direta do catálogo
+
+A Ceci reconhece pedidos em balões separados, preserva o zero de G06 e distingue a tecla externa de um flex. Quando o índice local não confirma uma peça, consulta o inventário atual e revalida cada código antes de enviar preços. Consulta incompleta não é falta de estoque. O checkpoint anterior é a versão 111.
 
 ## Novas cotações enquanto a equipe não assumiu
 

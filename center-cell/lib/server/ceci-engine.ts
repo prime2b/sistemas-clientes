@@ -100,7 +100,9 @@ export async function runCeciAgent(args:{config:AssistantConfig;context:Assistan
           if(!ports.catalog)throw new Error('ERP_NETWORK_ERROR');
           if(multiRequested){result={error:'MULTIPLE_REQUESTS_USE_BATCH',note:'Use listar_catalogos_em_lote com todas as solicitações distintas do cliente.'};}else{
           const query=String(a.busca||'').trim().slice(0,160);
-          const found=await ports.catalog(query);await ports.active();
+          let found;
+          try{found=await ports.catalog(query);}catch(error){await ports.active();if(catalogFlow&&error instanceof Error&&error.message==='ERP_SEARCH_INCOMPLETE'){catalog=[];return catalogHandoff(query,[query]);}throw error;}
+          await ports.active();
           if(catalogFlow){catalog=found.items;checkedAt=found.checkedAt;mergeProducts(memory,found.items.map(p=>({id:p.productId,name:p.name})));return catalogHandoff(query);}
           if(!found.total){result={items:[],note:'Nenhum SKU localizado para esta peça e modelo exatos. Tente sinônimo de peça antes de afirmar indisponibilidade.'};}
           else{

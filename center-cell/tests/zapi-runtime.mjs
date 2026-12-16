@@ -286,6 +286,7 @@ await saveClosure({...closure,startsAt:Date.now()-1000,endsAt:Date.now()+3600000
 // No scan of the queue and no customer number or external send used by this test.
 const catalogPhone='5517988880315',fixtureStock=new Map(),priorFetch=globalThis.fetch;
 globalThis.fetch=async(input,init)=>{const u=new URL(String(input));if(u.hostname==='platform.mercadophone.tech'&&u.pathname.endsWith('/inventory')){
+ if(!u.searchParams.has('codigoProduto'))return Response.json({items:[...fixtureStock].map(([id,[nome]])=>({id,nome})),total:fixtureStock.size,page:1,limit:300});
  const id=Number(u.searchParams.get('codigoProduto')),item=fixtureStock.get(id);
  return Response.json({items:item?[{id,nome:item[0],quantidade:19,valorVenda:item[1],excluido:0,snExibirCatalogo:1,snPeca:1,produtoDisponibilidadeId:1}]:[],total:item?1:0,page:1,limit:100});
 }return priorFetch(input,init);};

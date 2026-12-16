@@ -1,6 +1,6 @@
 {
-  "version": 111,
-  "sourceCommit": "fc2e563cd9ecfbb70c4041e7cfac52a03f06ca5f",
-  "release": "Continuar cotando novas peças na fila comercial sem responsável",
-  "date": "2026-12-15"
+  "version": 112,
+  "sourceCommit": "fb0b58c8b94f4de740009216b1b0fcc6648208b0",
+  "release": "Revalidar pedidos de peças no inventário e evitar falsos negativos na cotação",
+  "date": "2026-12-16"
 }
