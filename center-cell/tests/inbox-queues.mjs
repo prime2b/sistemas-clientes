@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync,existsSync} from 'node:fs';
+import {registerHooks} from 'node:module';
+import {fileURLToPath} from 'node:url';
+registerHooks({resolve(s,c,next){if(s==='next/headers')return {url:'data:text/javascript,export const headers=async()=>new Headers()',shortCircuit:true};if(s==='cloudflare:workers')return {url:'data:text/javascript,export const env=globalThis.__centralFixture',shortCircuit:true};if(s.startsWith('.')&&c.parentURL?.startsWith('file:')){const u=new URL(s,c.parentURL);if(!/\.[a-z]+$/i.test(u.pathname)&&existsSync(fileURLToPath(u)+'.ts'))return next(u.href+'.ts',c);}return next(s,c);}});
+const sql=new DatabaseSync(':memory:');for(const f of readdirSync(new URL('../drizzle/',import.meta.url)).filter(f=>f.endsWith('.sql')).sort())sql.exec(readFileSync(new URL('../drizzle/'+f,import.meta.url),'utf8'));
+class Statement{constructor(q,args=[]){this.q=q;this.args=args;}bind(...args){return new Statement(this.q,args);}async all(){return {results:sql.prepare(this.q).all(...this.args)}}async first(){return sql.prepare(this.q).get(...this.args)||null}async run(){return {meta:{changes:Number(sql.prepare(this.q).run(...this.args).changes)}}}}
+const DB={prepare:q=>new Statement(q),batch:async ss=>{sql.exec('BEGIN');try{const out=[];for(const s of ss)out.push(await s.run());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+globalThis.__centralFixture={DB};
+globalThis.fetch=()=>{throw Error('Unexpected network call')};
+const {inboxQueue}=await import('../lib/inbox-queues.ts');
+const {listSharedConversations}=await import('../lib/server/shared-inbox.ts');
+const {NATIVE_GREETING,NATIVE_GREETING_AUTHOR}=await import('../lib/ceci-session-policy.ts');
+const user={id:'fixture-user',displayName:'Ana',role:'admin'};
+const day=Date.UTC(2026,11,16,13),prior=day-86400000;
+function create(id,status='bot',at=day){sql.prepare("INSERT INTO conversations(id,name,channel,status,updated,last_inbound) VALUES(?,?,'whatsapp_web',?,?,?)").run(id,id,status,at,at);}
+let seq=0;
+function add(role,at,status='accepted',body='Mensagem',author='',name=''){return Number(sql.prepare('INSERT INTO messages(id,conversation_id,role,body,status,author_id,author_name,created) VALUES(?,?,?,?,?,?,?,?)').run('m'+ ++seq,'returning',role,body,status,author,name,at).lastInsertRowid);}
+const row=async()=>(await listSharedConversations(user)).find(c=>c.id==='returning');
+const q=async()=>inboxQueue(await row());
+create('returning');
+add('user',prior,'received');add('assistant',prior);const first=add('user',day,'received');
+assert.equal(await q(),'unanswered','yesterday is not the current visit');
+sql.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('ceci:session:returning',JSON.stringify({firstSeq:first}));
+add('agent',day,'accepted',NATIVE_GREETING,NATIVE_GREETING_AUTHOR);
+add('agent',day,'accepted',NATIVE_GREETING,'','Equipe · WhatsApp');
+add('note',day,'saved','Validando o pedido.');add('assistant',day,'unknown');
+assert.equal(await q(),'unanswered','greetings, notes and unconfirmed sends are not service');
+sql.prepare("INSERT INTO conversation_reads(user_id,conversation_id,last_read_seq,forced_unread) VALUES(?,'returning',?,0)").run(user.id,first);assert.equal((await row()).unreadCount,0);assert.equal(await q(),'unanswered');
+add('assistant',day);assert.equal(await q(),'serving');
+add('user',day+100,'received');assert.equal(await q(),'serving','another customer message does not undo service');
+sql.prepare("UPDATE conversations SET status='human' WHERE id='returning'").run();add('note',day,'saved','Encaminhamento automático: Produtos listados');
+assert.equal(await q(),'waiting');
+sql.prepare("UPDATE conversations SET assigned='Ana',assigned_user_id=?,claimed_at=? WHERE id='returning'").run(user.id,day);assert.equal(await q(),'serving','claim takes effect before typing');
+sql.prepare("UPDATE conversations SET assigned='Eliza',assigned_user_id='eliza' WHERE id='returning'").run();assert.equal(await q(),'serving','transfer keeps service active');
+sql.prepare("UPDATE conversations SET assigned='',assigned_user_id='',claimed_at=0 WHERE id='returning'").run();add('note',day,'saved','Eliza devolveu o atendimento à fila compartilhada.');assert.equal(await q(),'waiting');
+const newVisit=add('user',day+1000,'received');sql.prepare("UPDATE settings SET value=? WHERE key='ceci:session:returning'").run(JSON.stringify({firstSeq:newVisit}));assert.equal(await q(),'unanswered','previous handoff and reply in the same day must not leak');
+add('note',day+1000,'saved','Encaminhamento para a equipe: arquivo recebido.');assert.equal(await q(),'waiting','explicit handoff without first reply');
+add('agent',day+1100,'accepted','Vou conferir.','','Equipe · WhatsApp');sql.prepare("UPDATE conversations SET claimed_at=? WHERE id='returning'").run(day+1100);assert.equal(await q(),'serving','human replied on the phone');
+sql.prepare("UPDATE conversations SET archived_at=? WHERE id='returning'").run(day);assert.equal(await q(),null);
+sql.prepare("UPDATE conversations SET status='closed',archived_at=0 WHERE id='returning'").run();assert.equal(await q(),null);
+create('old-open','human',prior);for(let i=0;i<511;i++)create('closed-'+i,'closed',day+10000+i);
+const open=(await listSharedConversations(user)).find(c=>c.id==='old-open');assert.equal(inboxQueue(open),'unanswered','open contacts do not disappear behind 500 newer closed chats');
+console.log('PASS real inbox query: initial/unread, real response, handoff, claim, transfer, return to queue, completed/archived, native greeting, same-day reset and high volume.');

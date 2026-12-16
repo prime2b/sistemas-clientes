@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 113.
-- Commit de origem: `74acb58edf8a0b4d6ca6fa2247e4fb0653a16974`.
+- Sites: versão 114.
+- Commit de origem: `099ba69b1fd0aeeb733f4752bf86893e758fd386`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Filas do atendimento
+
+Atendendo, Não atendidas e Aguardando atendimento mostram etapas distintas da visita atual. Leitura, notas internas e saudação nativa não contam como primeira resposta. Encaminhar e assumir atualizam a fila usando o estado da conversa; arquivadas e finalizadas permanecem nos filtros adicionais.
 
 ## Identificação da atendente
 

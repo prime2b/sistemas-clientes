@@ -1,6 +1,6 @@
 {
-  "version": 113,
-  "sourceCommit": "74acb58edf8a0b4d6ca6fa2247e4fb0653a16974",
-  "release": "Identificar a atendente no atendimento e nas respostas da central",
+  "version": 114,
+  "sourceCommit": "099ba69b1fd0aeeb733f4752bf86893e758fd386",
+  "release": "Filas do chat: Atendendo, Não atendidas e Aguardando atendimento",
   "date": "2026-12-16"
 }

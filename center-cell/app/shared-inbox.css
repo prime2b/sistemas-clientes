@@ -29,3 +29,10 @@
 .cx-row-wrap{position:relative}.cx-row-wrap>.cx-row-more{position:absolute;right:13px;top:32px;background:transparent;border:0;z-index:2;border-radius:3px}.cx-row-wrap:hover>.cx-row-more,.cx-row-wrap:focus-within>.cx-row-more{opacity:1}.cx-row-wrap:hover .cx-row-second,.cx-row-wrap:focus-within .cx-row-second{padding-right:21px}.cx-workspace .cx-message-popup{position:absolute;z-index:32;right:0;top:28px;width:185px;background:#fff;color:#111b21;padding:5px;border:1px solid #e9edef;border-radius:7px;box-shadow:0 3px 15px #0b141a2b}.cx-message-popup button{display:flex;align-items:center;gap:7px;width:100%;padding:10px 9px;text-align:left;font-size:13px;border-radius:4px}.cx-message-popup button:hover{background:#f0f2f5}
 
 .cx-workspace .cx-chat-header .cx-chat-identity .cx-claimed-by{font-weight:600;color:#176753}
+
+/* Let all three queues fit in a narrow inbox, including larger counters. */
+.cx-workspace .cx-dock.cx-queue-tabs{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1fr) minmax(0,1.25fr);align-items:stretch;gap:4px;padding:5px 10px 10px;overflow:visible}
+.cx-workspace .cx-queue-tabs button{min-width:0;width:100%;min-height:44px;padding:5px 4px;justify-content:center;align-content:center;flex-wrap:wrap;gap:2px 4px;line-height:1.2;text-align:center;white-space:normal}
+.cx-workspace .cx-queue-tabs .cx-tab-label{white-space:normal;line-height:1.2}
+.cx-workspace .cx-queue-tabs .cx-tab-count{min-width:1.2em;font-weight:600;font-variant-numeric:tabular-nums}
+.cx-workspace .cx-queue-tabs button:focus-visible{outline:2px solid #008069;outline-offset:1px}

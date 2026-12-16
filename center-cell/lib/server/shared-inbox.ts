@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {quoteMessage} from '../chat-cards';
 import {prepareQuote,centerCellPolicy} from '../erp/quote';
 import * as zapi from './zapi';
+import {NATIVE_GREETING,NATIVE_GREETING_AUTHOR} from '../ceci-session-policy';
 import {signedReply} from '../attendant-identity';
 type Row=Record<string,any>;
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'Cache-Control':'no-store'}});
@@ -14,14 +15,18 @@ export async function listSharedConversations(user:AppUser):Promise<Row[]>{
  const rows=await core.all(`SELECT c.*,
  last_public.body AS preview, last_public.role AS lastMessageRole, last_public.author_name AS lastMessageAuthor,
  COALESCE(NULLIF(TRIM(assignee.display_name),''),c.assigned) AS ownerDisplayName,
+ CASE WHEN c.archived_at=0 AND c.status!='closed' THEN (SELECT m.created FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at=0 AND m.role IN ('assistant','agent') AND (m.status IN ('accepted','sent','delivered','read') OR (m.status='saved' AND c.channel NOT IN ('whatsapp','whatsapp_web'))) AND m.author_id!=? AND NOT (m.role='agent' AND m.author_name='Equipe · WhatsApp' AND lower(trim(m.body))=lower(?)) AND m.rowid>=COALESCE(json_extract(visit.value,'$.firstSeq'),0) ORDER BY m.rowid DESC LIMIT 1) END AS sessionReplyAt,
+ CASE WHEN c.archived_at=0 AND c.status='human' AND c.assigned='' AND c.assigned_user_id='' THEN (SELECT m.created FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at=0 AND m.role='note' AND m.rowid>=COALESCE(json_extract(visit.value,'$.firstSeq'),0) AND (m.body LIKE 'Encaminhamento%' OR m.body LIKE '%devolveu o atendimento à fila compartilhada.' OR m.body LIKE 'Mídia recebida; necessário atendimento humano.%') ORDER BY m.rowid DESC LIMIT 1) END AS sessionQueueAt,
  (SELECT id FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='user' ORDER BY rowid DESC LIMIT 1) AS lastUserId,
  (SELECT MAX(created) FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='agent') AS lastAgentAt,
  (SELECT body FROM messages WHERE conversation_id=c.id AND deleted_at=0 AND role='note' AND body LIKE '%Encaminhamento%' ORDER BY rowid DESC LIMIT 1) AS handoffNote,
  (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id AND m.role='user' AND m.deleted_at=0 AND m.rowid>COALESCE(r.last_read_seq,0)) AS unreadCount,
  COALESCE(r.forced_unread,0) AS forcedUnread
- FROM conversations c LEFT JOIN app_users assignee ON assignee.id=c.assigned_user_id
+ FROM conversations c LEFT JOIN settings visit ON visit.key='ceci:session:'||c.id LEFT JOIN app_users assignee ON assignee.id=c.assigned_user_id
  LEFT JOIN messages last_public ON last_public.rowid=(SELECT m.rowid FROM messages m WHERE m.conversation_id=c.id AND m.deleted_at=0 AND m.role!='note' ORDER BY m.rowid DESC LIMIT 1)
- LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.user_id=? WHERE c.channel!='test' ORDER BY c.updated DESC LIMIT 500`,user.id);
+ LEFT JOIN conversation_reads r ON r.conversation_id=c.id AND r.user_id=? WHERE c.channel!='test' AND ((c.archived_at=0 AND c.status!='closed') OR c.rowid IN
+ (SELECT rowid FROM conversations WHERE channel!='test' AND (archived_at!=0 OR status='closed') ORDER BY updated DESC LIMIT 500))
+ ORDER BY c.updated DESC`,NATIVE_GREETING_AUTHOR,NATIVE_GREETING,user.id);
  const cfg=await core.config(),name=user.role==='attendant'?cfg.team[(user.slot||1)-1]:user.displayName;
  return rows.map(c=>({...c,isMine:c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===name,canRespond:c.assigned_user_id?c.assigned_user_id===user.id:!!c.assigned&&c.assigned===name}));
 }
