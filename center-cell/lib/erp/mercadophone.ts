@@ -62,9 +62,9 @@ export class MercadoPhone {
     if (!object(data)) throw new ErpError('ERP_INVALID_RESPONSE');
     return data;
   }
-  async connect(): Promise<{ id: number; name: string }> {
+  async connect(signal?:AbortSignal): Promise<{ id: number; name: string }> {
     this.#connected = false;
-    const data = await this.#get('/api/v1/stores');
+    const data = await this.#get('/api/v1/stores',{},signal);
     if (!Array.isArray(data.stores)) throw new ErpError('ERP_INVALID_STORES');
     const store = data.stores.find((s: unknown) => object(s) && s.system_unit_id === STORE_ID);
     if (!object(store) || typeof store.name !== 'string') throw new ErpError('CENTER_CELL_ACCESS_REQUIRED');
@@ -106,6 +106,21 @@ export class MercadoPhone {
       query.telefone = digits;
     }
     return this.#page('/api/v1/customers', query);
+  }
+  async saleFiles(page=1,limit=100,signal?:AbortSignal):Promise<Page>{
+    if(!positive(page)||!positive(limit)||limit>300)throw new ErpError('INVALID_PAGINATION');
+    return this.#page('/api/v1/files',{page,limit,order:'id',direction:'desc'},signal);
+  }
+  async latestSale(signal?:AbortSignal):Promise<Page>{
+    return this.#page('/api/v1/sales',{page:1,limit:1,order:'id',direction:'desc'},signal);
+  }
+  async saleDetail(id:number,signal?:AbortSignal){
+    if(!this.#connected||!positive(id))throw new ErpError('INVALID_SALE_ID');
+    return this.#get('/api/v1/sales/'+id,{},signal);
+  }
+  async customerDetail(id:number,signal?:AbortSignal){
+    if(!this.#connected||!positive(id))throw new ErpError('INVALID_CUSTOMER_ID');
+    return this.#get('/api/v1/customers/'+id,{},signal);
   }
   /** Consulta direcionada por telefone e devolve somente a identidade mínima necessária. */
   async findCustomerByPhone(phone: string): Promise<CustomerMatch | null> {

@@ -139,3 +139,11 @@ Se a Ceci estiver atendendo, fotos JPG, PNG e WebP compartilhadas normalmente pe
 ### Quando o cliente manda algo que não é cotação
 
 A Ceci atende assuntos gerais e usa o contexto já enviado, inclusive a legenda de fotos, PDFs e vídeos. Ela pode responder, pedir uma informação útil ou encaminhar a conversa com um resumo quando é preciso conferir um pedido, uma nota fiscal, uma garantia ou um pagamento. O recebimento de um comprovante não confirma pagamento. PDFs e vídeos são guardados para a equipe; a Ceci usa a legenda e o que o cliente contar sobre o conteúdo. Uma nova pergunta de preço ou sobre peças continua pelo fluxo existente do MercadoPhone.
+
+### Comprovante de venda na conversa
+
+Por padrão, os PDFs de recibo enviados pelo MercadoPhone no mesmo número conectado à central aparecem na conversa pelo retorno de mensagens enviadas da Z-API. O retorno é registrado sem disparar outro envio, sem ativar a Ceci e sem reabrir a conversa. O arquivo fica disponível para a equipe pelo armazenamento privado de anexos.
+
+Em Configurações → Plataforma → Comprovantes de venda, **Verificar PDFs no MercadoPhone** consulta os anexos recentes sem enviar nada. A API pública não fornece uma geração de recibo de venda; o envio pela central usa apenas o PDF original vinculado ao ID da venda no endpoint de arquivos, com a venda confirmada como concluída. É preciso desativar o remetente automático no MercadoPhone antes de trocar para o envio pela central.
+
+O envio pela central usa a verificação agendada a cada 15 minutos, somente para arquivos novos após ativar o recurso. A conversa precisa estar vinculada ao mesmo cadastro do comprador, com o mesmo número e mensagem recente. Sem confirmação do destinatário, com PDF ausente ou com venda cancelada, nada é enviado. A central registra o envio original de cada venda uma vez e mantém como não confirmado um envio que perdeu a confirmação da Z-API, sem repetir automaticamente. Alterar a instância do WhatsApp exige reativar a automação para o novo número.

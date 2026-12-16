@@ -18,7 +18,7 @@ export async function saveSessionPolicy(mode:SessionMode){await core.setting(pol
 const autoFilter="NOT (role='agent' AND (author_id=? OR (author_name='Equipe · WhatsApp' AND lower(trim(body))=lower(?))))";
 const filterArgs=[NATIVE_GREETING_AUTHOR,NATIVE_GREETING];
 const commercialFilter="id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND "+autoFilter;
-function trustedReceipt(row:Row|null){const m=parseMedia(row?.media_data);return !!m&&m.kind==='document'&&/^compra\d+\.pdf$/i.test(m.name)&&/obrigado pela prefer[eê]ncia.*recibo/i.test(m.caption||String(row?.body||''));}
+function trustedReceipt(row:Row|null){const m=parseMedia(row?.media_data);return !!m&&m.kind==='document'&&row?.status!=='sending'&&row?.status!=='unknown'&&(!!m.saleReceiptId||/^compra\d+\.pdf$/i.test(m.name)&&/obrigado pela prefer[eê]ncia.*recibo/i.test(m.caption||String(row?.body||'')));}
 /** Daily ownership depends on actions of the current visit, not a rolling 24h
  * history marker. A real claim, reply or handoff within the visit still wins. */
 export async function dailyDecision(c:Row|null,day:string,text:string,previousSession?:Row|null,photoQuote=false,queuedSupport=false):Promise<{newSession:boolean;human:boolean;reason:string;knownAt:number;lastAt:number;catalogSince?:number}>{
@@ -29,7 +29,7 @@ export async function dailyDecision(c:Row|null,day:string,text:string,previousSe
  const first=Math.max(Number(session?.firstSeq||0),Number(handback?.seq||0)+1);
  const [last,human,ownerNote,greeting]=await Promise.all([
   core.one(`SELECT rowid AS seq,created FROM messages WHERE conversation_id=? AND role IN ('user','agent','assistant') AND deleted_at=0 AND ${commercialFilter} ORDER BY created DESC,rowid DESC LIMIT 1`,id,...filterArgs),
-  core.one(`SELECT rowid AS seq,created,body,media_data FROM messages WHERE conversation_id=? AND role='agent' AND rowid>=? AND ${autoFilter} ORDER BY created DESC,rowid DESC LIMIT 1`,id,first,...filterArgs),
+  core.one(`SELECT rowid AS seq,created,body,media_data,status FROM messages WHERE conversation_id=? AND role='agent' AND rowid>=? AND ${autoFilter} ORDER BY created DESC,rowid DESC LIMIT 1`,id,first,...filterArgs),
   core.one("SELECT rowid AS seq,created,id,author_id,substr(body,1,100) AS heading FROM messages WHERE conversation_id=? AND rowid>=? AND role='note' AND (body LIKE 'Encaminhamento automático:%' OR body LIKE 'Encaminhamento manual:%' OR body LIKE '% assumiu o atendimento.' OR body LIKE '% transferiu o atendimento para %' OR body LIKE '% devolveu o atendimento à fila compartilhada.' OR body LIKE '% reabriu o atendimento.') ORDER BY created DESC,rowid DESC LIMIT 1",id,first),
   core.one("SELECT created FROM messages WHERE conversation_id=? AND role='agent' AND (author_id=? OR (author_name='Equipe · WhatsApp' AND lower(trim(body))=lower(?))) ORDER BY created DESC,rowid DESC LIMIT 1",id,...filterArgs)
  ]);

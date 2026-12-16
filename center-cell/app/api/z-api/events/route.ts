@@ -1,3 +1,4 @@
+import {nativeReceiptId,receiptAuthor} from '../../../../lib/sale-receipts';
 import {waitUntil} from 'cloudflare:workers';
 import * as core from '../../../../lib/server/core';
 import * as zapi from '../../../../lib/server/zapi';
@@ -23,8 +24,11 @@ export async function POST(request:Request){
   if(p.type==='ConnectedCallback'||p.connected===true){await recordZapiConnection('connected',instance,'',false,{deferPreparation:waitUntil});return ok();}
   if(p.type==='DisconnectedCallback'||p.disconnected===true){await recordZapiConnection('offline',instance,'A Z-API informou a desconexão do aparelho.');return ok();}
   if(p.type==='MessageStatusCallback'){if(!p.isGroup&&Array.isArray(p.ids))for(const id of p.ids.slice(0,100))await zapi.receipt(String(id),String(p.status||''));return ok();}
-  if(p.type!=='ReceivedCallback'||p.fromApi===true||p.isGroup===true||p.isNewsletter===true||p.isEdit===true||p.waitingMessage===true||p.broadcast===true||p.isStatusReply===true||p.reaction)return ok();
+  if(p.type!=='ReceivedCallback'||p.isGroup===true||p.isNewsletter===true||p.isEdit===true||p.waitingMessage===true||p.broadcast===true||p.isStatusReply===true||p.reaction)return ok();
   const own=p.fromMe===true;
+  const attachment=inboundMedia(p),nativeSale=own?nativeReceiptId(attachment?.media):null;
+  // Keep ignoring API echoes except for store receipts not already linked locally.
+  if(p.fromApi===true&&!nativeSale)return ok();
   const rawPhone=String(p.phone||p.chatLid||'').replace(/@s\.whatsapp\.net$/,''),rawId=String(p.messageId||'');if(!/^(?:\d{10,15}|\d{8,25}@lid)$/.test(rawPhone)||!rawId||rawId.length>250)return ok();
   const privateId=String(p.chatLid||(!own?p.senderLid:'')||'');
   const lid=/^\d{8,25}@lid$/.test(privateId)?privateId:rawPhone.endsWith('@lid')?rawPhone:'';
@@ -37,14 +41,14 @@ export async function POST(request:Request){
   if(!claimed.meta.changes)return new Response('Retry later',{status:503});
   try{
   if(lid&&!rawPhone.endsWith('@lid'))await core.setting(mapKey,{phone:rawPhone});
-  if(own&&await core.getSetting('zapi:message:'+instance+':'+rawId))return ok();
+  const linked=own?await core.getSetting('zapi:message:'+instance+':'+rawId):null;
+  if(linked&&(!nativeSale||linked.id!==id))return ok();
   const moment=messageMoment(p.momment),resetAt=await contactResetAt(instance,[phone,alias]);
   // An explicitly deleted conversation must not be resurrected by a delayed or repeated event.
   if(resetAt&&(!moment||moment<resetAt))return ok();
-  const attachment=inboundMedia(p);
   const existing=await core.one('SELECT conversation_id,media_data,deleted_at FROM messages WHERE id=?',id);
   // Never use replayed events to initiate or retry a customer response.
-  if(existing){if(attachment&&!existing.deleted_at){const current=parseMedia(existing.media_data);if(!current||current.state!=='ready'&&attachment.source){const media=await rememberIncomingMedia(id,attachment);await core.run('UPDATE messages SET media_data=? WHERE id=? AND deleted_at=0',JSON.stringify(media),id);if(attachment.source)waitUntil(archiveIncomingMedia(id));}}return ok();}
+  if(existing){if(attachment&&!existing.deleted_at){const current=parseMedia(existing.media_data);if(!current||current.state!=='ready'&&attachment.source){const media=await rememberIncomingMedia(id,attachment);await core.run('UPDATE messages SET media_data=? WHERE id=? AND deleted_at=0',JSON.stringify(nativeSale?{...media,saleReceiptId:nativeSale}:media),id);if(attachment.source)waitUntil(archiveIncomingMedia(id));}}return ok();}
   const boundary=await ensureInboxBoundary(instance),fresh=!!boundary&&!boundary.offline&&Number(boundary.epoch)>0&&moment>=Number(boundary.epoch)&&moment>=now-5*60_000&&moment<=now+60_000;
   if(!own)await core.setting('check:whatsappWebReceived',{provider:'zapi',instanceId:instance,at:Date.now()});
   const holiday=await activeHoliday();
@@ -53,8 +57,27 @@ export async function POST(request:Request){
   if(c&&c.phone!==phone){await core.run('UPDATE conversations SET phone=? WHERE id=?',phone,c.id);c.phone=phone;}
   const captionedSticker=attachment?.media.kind==='sticker'&&!!attachment.media.caption;
   const text=captionedSticker?attachment!.media.caption:typeof p.text?.message==='string'?p.text.message.trim().slice(0,4000):'';
-  const media=attachment?await rememberIncomingMedia(id,attachment):undefined;
+  const media=attachment?(nativeSale&&(!moment||moment>now+60_000||now-moment>24*60*60_000||!c&&!fresh)?undefined:await rememberIncomingMedia(id,attachment)):undefined;
   const archive=()=>{if(attachment?.source)waitUntil(archiveIncomingMedia(id));};
+  if(nativeSale&&!media)return ok();
+  if(nativeSale&&media){
+    // Mirror what the store has already sent. Never reply or reopen a
+    // conversation just because its provider delivers the receipt callback.
+    if(!moment||moment>now+60_000||now-moment>24*60*60_000||!c&&!fresh)return ok();
+    const cid=c?.id||crypto.randomUUID();
+    if(!c)await core.run('INSERT INTO conversations(id,name,phone,channel,status,updated) VALUES(?,?,?,?,?,?)',cid,String(p.chatName||phone).slice(0,100),phone,'whatsapp_web','human',moment);
+    const prior=await core.one("SELECT id,status,media_data FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 AND CASE WHEN json_valid(media_data) THEN CAST(json_extract(media_data,'$.saleReceiptId') AS INTEGER) END=? LIMIT 1",cid,nativeSale);
+    if(!prior){
+      const receipt={...media,saleReceiptId:nativeSale};
+      await core.addMessage(cid,'agent',mediaBody(receipt),'accepted',id,undefined,receiptAuthor,undefined,receipt,Math.min(moment,now));
+      archive();await zapi.linkMessage(rawId,id);
+    }else if(prior.status==='sending'||prior.status==='unknown'){
+      await zapi.linkMessage(rawId,prior.id);
+      await core.run("UPDATE messages SET status='accepted' WHERE id=? AND status IN ('sending','unknown')",prior.id);
+      await core.run('DELETE FROM settings WHERE key=?','media:source:'+id);
+    }else if(prior.id!==id)await core.run('DELETE FROM settings WHERE key=?','media:source:'+id);
+    return ok();
+  }
   // A decorative inbound belongs in the operator's timeline, but it must
   // neither supersede a quotation in flight nor claim the contact for a human.
   if(fresh&&!holiday&&p.fromMe===false&&media?.kind==='sticker'&&!media.caption?.trim()&&!text){

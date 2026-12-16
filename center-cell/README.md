@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 118.
-- Commit de origem: `3135a56ba67c97045974283d1eb01a84302bcc20`.
+- Sites: versão 119.
+- Commit de origem: `b7588c1eda3d6d41cb183bcfbbab85218823f2d5`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Comprovantes de venda do MercadoPhone
+
+O recibo enviado pelo WhatsApp conectado é registrado na conversa sem reenvio. O modo de envio pela central verifica novos PDFs originais de vendas concluídas, exige o comprador confirmado e só deve ser ativado depois de desligar o envio automático no MercadoPhone.
 
 ## Atendimento geral da Ceci
 

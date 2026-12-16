@@ -153,6 +153,11 @@ export async function putUploadPart(user:AppUser,id:string,index:number,request:
  await storage().put(partKey(id,index),bytes);return {ok:true};
 }
 export async function cancelUpload(user:AppUser,id:string){const row=await getUpload(user,id);const changed=await core.run("UPDATE media_uploads SET state='canceled' WHERE id=? AND state='uploading'",id);if(changed.meta.changes)await cleanupUploadParts(id,row.size);return {ok:!!changed.meta.changes};}
+// The automatic receipt uses the same private storage and PDF signature check as attachments.
+export async function storeSalePdf(id:string,bytes:Uint8Array){
+ if(!safeId(id)||bytes.byteLength>MAX_MEDIA_BYTES||!contentLooksValid(bytes,'application/pdf'))throw new MediaError('O arquivo não é um PDF válido.');
+ await storage().put(fileKey(id),bytes,{httpMetadata:{contentType:'application/pdf'}});
+}
 export async function sendUpload(user:AppUser,id:string){
  const row=await getUpload(user,id);if(row.state==='sent')return {ok:true,id};if(row.state!=='uploading')throw new MediaError('O envio já foi iniciado. Confira o histórico antes de repetir.',409);
  const lockKey='inbox:lease:'+row.conversation_id,token=crypto.randomUUID(),now=Date.now();

@@ -188,4 +188,16 @@ assert.equal((await getChat(waits)).status,'human');assert.match(outbound.at(-1)
 supportOverride=undefined;
 console.log('PASS general support: PDF and video clarification before handoff, context copied to internal note, receipt with order reference, unsafe confirmation rejected, and return to exact quote without support interception.');
 console.log('PASS vision: image bytes remain private; visual label -> exact live catalog prices; unreadable and partial photos ask only for missing info; receipts and claimed chats stay with the team; vision outage and view-once isolated.');
+// Real receipt callback shares the exact original attachment with the central.
+const receiptPhone='5517999888345',nativeReceipt={phone:receiptPhone,messageId:'mp-receipt-1000123',fromMe:true,fromApi:true,document:{...payloads[3].document,fileName:'compra1000123.pdf',caption:'Obrigado pela preferência, segue em anexo seu recibo.'}};
+const countBeforeReceipts=outbound.length;
+await event(nativeReceipt);
+const receiptChat=await getChat(receiptPhone);
+const receiptMessage=await core.one("SELECT * FROM messages WHERE conversation_id=? AND role='agent'",receiptChat.id);
+assert.equal(receiptMessage.author_name,'Recibo de venda');assert.equal(parseMedia(receiptMessage.media_data).saleReceiptId,1000123);
+assert.equal((await api.GET(req('GET','?id='+receiptMessage.id))).status,200);
+await event(nativeReceipt);await event({...nativeReceipt,messageId:'another-callback-for-the-same-sale'});
+assert.equal((await core.one('SELECT COUNT(*) AS n FROM messages WHERE conversation_id=?',receiptChat.id)).n,1);
+assert.equal(outbound.length,countBeforeReceipts,'the native PDF already went to the customer');
+console.log('PASS MercadoPhone native receipt is archived once, including fromApi echo, without starting Ceci or sending twice.');
 sql.close();

@@ -1,6 +1,6 @@
 {
-  "version": 118,
-  "sourceCommit": "3135a56ba67c97045974283d1eb01a84302bcc20",
-  "release": "Atender assuntos gerais e contextualizar anexos antes de encaminhar para a equipe",
+  "version": 119,
+  "sourceCommit": "b7588c1eda3d6d41cb183bcfbbab85218823f2d5",
+  "release": "Exibir e enviar comprovantes originais de venda nas conversas da central",
   "date": "2026-12-16"
 }

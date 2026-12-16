@@ -17,6 +17,7 @@ import * as zapi from '../../../lib/server/zapi';
 import {catalogMeta,queryCatalog,catalogPrices,enrichCatalogBatch,recordCatalogActivity,recordAddedProduct} from '../../../lib/server/catalog';
 import {quoteMessage} from '../../../lib/chat-cards';
 import {prepareQuote,centerCellPolicy} from '../../../lib/erp/quote';
+import {checkSaleReceipts,saleReceiptStatus,setSaleReceipts} from '../../../lib/server/sale-receipts';
 import {currentHoliday,saveHoliday} from '../../../lib/server/holiday';
 import {sessionPolicy,saveSessionPolicy} from '../../../lib/server/daily-inbox';
 
@@ -34,6 +35,8 @@ const actions=z.discriminatedUnion('action',[
   z.object({action:z.literal('beginSync'),restart:z.boolean().optional()}),
   z.object({action:z.literal('sync'),runId:z.string().uuid(),page:z.number().int().min(1).max(10000)}),
   z.object({action:z.literal('testErp')}),
+  z.object({action:z.literal('saleReceiptMode'),mode:z.enum(['mercadophone','central']),confirmed:z.boolean().default(false)}),
+  z.object({action:z.literal('saleReceiptCheck')}),
   z.object({action:z.literal('autoSync'),enabled:z.boolean(),interval:z.union([z.literal(15),z.literal(30),z.literal(60),z.literal(360),z.literal(1440)])}),
   z.object({action:z.literal('disconnectErp')}),
   z.object({action:z.literal('testConnection'),service:z.enum(['openai','whatsapp'])}),
@@ -96,7 +99,7 @@ export async function GET(request:Request){
       teamAvailable:await core.all("SELECT id,display_name AS name,avatar,slot FROM app_users WHERE role='attendant' AND active=1 AND presence='available' ORDER BY slot")
     };
     const secrets=Object.fromEntries(await Promise.all(['MERCADOPHONE_API_KEY','OPENAI_API_KEY','WHATSAPP_TOKEN','META_APP_SECRET','WHATSAPP_VERIFY_TOKEN','WHATSAPP_WEB_BRIDGE_TOKEN','ZAPI_INSTANCE_TOKEN','ZAPI_CLIENT_TOKEN'].map(async key=>[key,!!await core.secret(key)])));
-    return json({config:cfg,sessionPolicy:await sessionPolicy(),holiday:await currentHoliday(),secrets,navigation,webBridge:await core.getSetting('whatsappWebBridge'),zapiInstanceId:await zapi.instanceId(),zapiWebhookReady:await zapi.webhookConfigured(),activation:await integrationStatus(cfg),ceciPaused:!!await core.getSetting('ceci:manualPause'),ceciReply:await core.getSetting('check:ceciReply'),autoSync:await autoSyncSettings(core.db()),webReceivedAt:(await zapi.received())?.at||0,whatsappReady:cfg.whatsappMode==='web'?!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected):core.runtime.WHATSAPP_WEBHOOK_PUBLIC==='true',conversations:await listSharedConversations(user),quotes:await core.all("SELECT q.* FROM quotes q LEFT JOIN conversations c ON c.id=q.conversation_id WHERE q.deleted_at=0 AND q.superseded_by='' AND (q.conversation_id='' OR (c.id IS NOT NULL AND c.channel!='test')) ORDER BY q.created DESC LIMIT 100"),catalog:await core.one('SELECT COUNT(*) AS count,MAX(synced) AS synced FROM products'),sync:await core.getSetting('sync'),erpCheck:await core.getSetting('erpCheck'),categories:await core.all('SELECT DISTINCT category FROM products ORDER BY category')});
+    return json({config:cfg,saleReceipts:await saleReceiptStatus(),sessionPolicy:await sessionPolicy(),holiday:await currentHoliday(),secrets,navigation,webBridge:await core.getSetting('whatsappWebBridge'),zapiInstanceId:await zapi.instanceId(),zapiWebhookReady:await zapi.webhookConfigured(),activation:await integrationStatus(cfg),ceciPaused:!!await core.getSetting('ceci:manualPause'),ceciReply:await core.getSetting('check:ceciReply'),autoSync:await autoSyncSettings(core.db()),webReceivedAt:(await zapi.received())?.at||0,whatsappReady:cfg.whatsappMode==='web'?!!(await zapi.credentialsReady()&&(await zapi.connection())?.connected):core.runtime.WHATSAPP_WEBHOOK_PUBLIC==='true',conversations:await listSharedConversations(user),quotes:await core.all("SELECT q.* FROM quotes q LEFT JOIN conversations c ON c.id=q.conversation_id WHERE q.deleted_at=0 AND q.superseded_by='' AND (q.conversation_id='' OR (c.id IS NOT NULL AND c.channel!='test')) ORDER BY q.created DESC LIMIT 100"),catalog:await core.one('SELECT COUNT(*) AS count,MAX(synced) AS synced FROM products'),sync:await core.getSetting('sync'),erpCheck:await core.getSetting('erpCheck'),categories:await core.all('SELECT DISTINCT category FROM products ORDER BY category')});
   }catch{return json({error:'Não foi possível carregar os dados. Tente novamente.'},503);}
 }
 
@@ -113,6 +116,8 @@ export async function POST(request:Request){
     if(!isOwner(user))return json({error:'Acesso restrito à administração.'},403);
     const a=actions.parse(raw);
     switch(a.action){
+      case 'saleReceiptCheck':try{return json(await checkSaleReceipts());}catch{return json({error:'Não foi possível consultar os anexos no MercadoPhone. Confira a integração.'},503);}
+      case 'saleReceiptMode':try{return json(await setSaleReceipts(a.mode,a.confirmed));}catch(error){return json({error:error instanceof Error&&/^(Confirme|Conecte|Não consegui)/.test(error.message)?error.message:'Não foi possível configurar o envio. Confira a integração com o MercadoPhone.'},409);}
       case 'sessionPolicy':return json({ok:true,sessionPolicy:await saveSessionPolicy(a.mode)});
       case 'holiday':{try{return json({ok:true,holiday:await saveHoliday(a)});}catch(error){if(error instanceof Error&&error.message==='HOLIDAY_INVALID')return json({error:'Informe um período válido, com término no futuro, de até 90 dias, e uma mensagem.'},400);throw error;}}
       case 'config':{
