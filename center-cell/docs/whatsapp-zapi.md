@@ -131,3 +131,7 @@ No fluxo de catálogo para lojistas, pedidos múltiplos são conferidos por linh
 Com o fluxo diário ativo, a primeira mensagem do cliente em outro dia (horário de São Paulo) inicia uma nova sessão. A conversa permanece no histórico; a nova cotação não herda a atendente, o carrinho ou o orçamento da visita anterior. Nenhum contato é acionado pela simples virada do dia. Se uma atendente já assumiu ou respondeu na nova visita, a Ceci respeita esse atendimento.
 
 Para respostas enviadas pelo aparelho da loja, a data utilizada é a do envio no WhatsApp. Uma resposta das 23h59 que chega à central depois da meia-noite não bloqueia um pedido de preço do novo dia. Após listar as opções, a Ceci segue o encaminhamento comercial configurado.
+
+### Leitura de fotos pela Ceci
+
+Se a Ceci estiver atendendo, fotos JPG, PNG e WebP compartilhadas normalmente pelo WhatsApp podem informar a cotação. A foto é arquivada no mesmo armazenamento privado dos anexos e a leitura usa uma chamada de visão separada. São consideradas até duas imagens pendentes por turno, de até 4 MB cada. O histórico mantém a mídia e sua legenda originais e guarda apenas o tipo de peça e a identificação legível do modelo como pistas. Aparência sem rótulo não confirma modelo; preço e disponibilidade continuam sujeitos à consulta e conferência no MercadoPhone. A Ceci pede o dado faltante quando não dá para cotar, preserva a equipe em conversas assumidas e encaminha imagens de comprovantes para conferência humana.

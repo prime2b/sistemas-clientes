@@ -73,19 +73,20 @@ export async function POST(request:Request){
   const hold=await classifyCeciHold(c,Number(boundary?.epoch||0));
   const untouched=hold.kind==='untouched',recoverable=hold.kind==='context',technical=hold.kind==='technical';
   const audio=media?.kind==='audio'&&!!attachment?.source;
+  const image=media?.kind==='image'&&!!attachment?.source;
   const opening=clearConversationOpening(text);
   const knownAt=technical?hold.knownAt:c?.status==='closed'?Math.max(Number(lastInteraction?.at||0),Number(c.updated||0)):unassigned&&(c?.status==='bot'||untouched)?Number(lastInteraction?.at||0):0;
   const historyComplete=!!boundary?.ready&&!Number(boundary.unclassified||0);
   const knownSession=!!c&&(c.status==='bot'&&unassigned||c.status==='closed'||technical&&hold.admitted||untouched&&Number(lastInteraction?.at||0)>=Number(boundary?.epoch||0));
   const openingRequired=(!historyComplete&&!knownSession&&!resetAt)||recoverable||technical&&!hold.admitted;
   const protectedByHistory=await protectedContact(instance,[phone,alias],c?.id,{resetAt,knownAt});
-  const ambiguous=(!c&&continuationWithoutContext(text))||(openingRequired&&!audio&&!opening);
+  const ambiguous=(!c&&continuationWithoutContext(text))||(openingRequired&&!audio&&!image&&!opening);
   const protectedChat=protectedByHistory||ambiguous;
   // A historical delivery is context only. It must never supersede an active
   // reply, clear ownership or reopen a completed conversation.
   const late=!!c&&(!fresh||!!moment&&moment<Number(lastInteraction?.at||0)-60000);
   if(late){if(own&&moment&&moment<=now+60_000&&now-moment<24*60*60_000){const [lastReply,released]=await Promise.all([core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND deleted_at=0 AND role IN ('assistant','agent')",c!.id),core.getSetting('zapi:released:'+c!.id)]);if(moment>=Number(lastReply?.at||0)&&released?.epoch!==boundary?.epoch){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?) WHERE id=? AND status='bot'",moment,c!.id);}}await core.addMessage(c!.id,'note','Mensagem anterior do WhatsApp ('+(own?'equipe':'cliente')+'): '+(media?mediaBody(media):text||'[Mídia]'),'saved',id,undefined,undefined,undefined,media);archive();return ok();}
-  const eligible=canRun&&(audio||!!text&&(!media||captionedSticker))&&!protectedChat;
+  const eligible=canRun&&(audio||image||!!text&&(!media||captionedSticker))&&!protectedChat;
   const holidayNewBot=!!holiday&&fresh&&p.fromMe===false&&(audio||!!text&&(!media||captionedSticker))&&!protectedChat;
   const isNew=!c;
   if(audio&&media&&openingRequired)media.openingGuard=true;
@@ -110,7 +111,7 @@ export async function POST(request:Request){
    return ok();
   }
   const replied=c!.status==='human'&&!c!.assigned?!!await core.one("SELECT id FROM messages WHERE conversation_id=? AND role='agent' AND deleted_at=0 LIMIT 1",cid):false;
-  const restart=eligible&&(untouched||technical||recoverable&&(opening||audio)||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));
+  const restart=eligible&&(untouched||technical||recoverable&&(opening||audio||image)||shouldRestartWithCeci(c! as {status:string;assigned:string;claimed_at:number},true,true,replied,cfg.sharedInbox,{lastInteraction:Number(lastInteraction?.at||c!.last_inbound||0),now:Date.now()}));
   await core.run('UPDATE conversations SET last_inbound=?,archived_at=0 WHERE id=?',Date.now(),cid);
   const restarted=restart?!!(await core.run("UPDATE conversations SET status='bot',assigned='',assigned_user_id='',claimed_at=0 WHERE id=? AND status=? AND assigned=? AND assigned_user_id=? AND claimed_at=? AND updated=?",cid,c!.status,c!.assigned,c!.assigned_user_id,Number(c!.claimed_at||0),Number(c!.updated||0))).meta.changes:false;
   if(!eligible)await core.run("UPDATE conversations SET status='human' WHERE id=? AND status IN ('bot','closed')",cid);

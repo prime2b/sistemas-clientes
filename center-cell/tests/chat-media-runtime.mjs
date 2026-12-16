@@ -64,4 +64,69 @@ sendBefore=outbound.length;await event({phone:newPhone,messageId:'after-handoff'
 transcriptFailure=true;await event({phone:'5517999984444',messageId:'bad-audio',audio:audioPayload});const failedChat=await core.one('SELECT * FROM conversations WHERE phone=?','5517999984444');const failedAudio=await core.one("SELECT * FROM messages WHERE conversation_id=? AND role='user'",failedChat.id);assert.equal(failedChat.status,'human');assert.equal(parseMedia(failedAudio.media_data).state,'ready');assert.equal(parseMedia(failedAudio.media_data).transcriptionState,'unavailable');assert.equal(outbound.length,sendBefore);assert.equal(await (await import('../lib/server/ceci-production-health.ts')).productionIncident(),null);
 await event({phone:'5517999985555',messageId:'voice-once',audio:{...audioPayload,viewOnce:true}});assert.equal(transcriptions,4);assert.equal(outbound.length,sendBefore);assert.equal(server.providerMediaUrl('https://f004.backblazeb2.com/file/another-bucket/private.ogg'),'');assert.equal(server.providerMediaUrl('https://f004.backblazeb2.com.evil.test/file/temp-file-download/instances/fixture/a.ogg'),'');
 transcriptFailure=false;transcriptText='Manda entregar os dois por favor';const modelsBefore=modelInputs.length;await event({phone:'5517999986666',messageId:'ambiguous-voice',audio:audioPayload});const ambiguousChat=await core.one("SELECT * FROM conversations WHERE phone=?",'5517999986666');assert.equal(ambiguousChat.status,'human');assert.equal(outbound.length,sendBefore);assert.equal(modelInputs.length,modelsBefore);assert.equal(parseMedia((await core.one("SELECT media_data FROM messages WHERE conversation_id=? AND role='user'",ambiguousChat.id)).media_data).transcriptionState,'ready');
-console.log('PASS voice: actual Ogg fixture from documented Backblaze URL, authenticated player, transcription in same message/context, full catalog handoff, duplicate callback ignored, human ownership/manual transcript, isolated audio failure');sql.close();
+console.log('PASS voice: actual Ogg fixture from documented Backblaze URL, authenticated player, transcription in same message/context, full catalog handoff, duplicate callback ignored, human ownership/manual transcript, isolated audio failure');
+
+await core.setting('ceci:sessionPolicy',{mode:'daily',updatedAt:Date.now()});
+const priorFetch=globalThis.fetch,photoPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZX0AAAAASUVORK5CYII=','base64');
+const labeled={kind:'part',items:[{part:'tela',model:'iPhone 12'}]},unclear={kind:'unclear',items:[]};
+let visionCalls=0,visionOutput=labeled,visionError=false;
+globalThis.fetch=async(input,init={})=>{
+ const url=new URL(String(input));
+ if(url.href==='https://storage.googleapis.com/fixture/photo.png')return new Response(photoPng,{headers:{'content-type':'image/png'}});
+ if(url.hostname==='api.openai.com'&&url.pathname==='/v1/responses'){
+  const body=JSON.parse(init.body);
+  if(body.model==='gpt-5-mini'){
+   visionCalls++;assert.equal(body.store,false);assert.equal(body.text.format.type,'json_schema');
+   assert.equal(body.input[0].content[0].type,'input_image');
+   assert.deepEqual(Buffer.from(body.input[0].content[0].image_url.split(',')[1],'base64'),photoPng);
+   assert.doesNotMatch(JSON.stringify(body),/storage.googleapis.com|fixture-client-token|5517999/);
+   if(visionError)return Response.json({error:{code:'unsupported_image'}},{status:400});
+   return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(visionOutput)}]}]});
+  }
+ }
+ return priorFetch(input,init);
+};
+const photoPayload={imageUrl:'https://storage.googleapis.com/fixture/photo.png',mimeType:'image/png'};
+const photoTurn=(phone,key,extra={})=>event({phone,messageId:key,image:{...photoPayload,...extra}});
+const getChat=phone=>core.one('SELECT * FROM conversations WHERE phone=?',phone);
+const photoPhone='5517999870001',sentBeforePhoto=outbound.length;
+await photoTurn(photoPhone,'photo-label');
+assert.equal(visionCalls,1);assert.equal(outbound.length,sentBeforePhoto+1);
+assert.match(outbound.at(-1).payload.message,/89,90/);assert.match(outbound.at(-1).payload.message,/129,90/);
+assert.doesNotMatch(outbound.at(-1).payload.message,/7 unidades|9 unidades/i);
+const photoChat=await getChat(photoPhone);
+const photoReceived=await core.one("SELECT * FROM messages WHERE conversation_id=? AND role='user'",photoChat.id);
+assert.equal(photoReceived.body,'[Foto]');assert.equal(parseMedia(photoReceived.media_data).state,'ready');
+assert.deepEqual(parseMedia(photoReceived.media_data).imageReading,labeled);
+assert.equal((await api.GET(req('GET','?id='+photoReceived.id))).status,200);
+await photoTurn(photoPhone,'photo-label');assert.equal(visionCalls,1);assert.equal(outbound.length,sentBeforePhoto+1);
+
+const quotedBattery={...catalog[0],id:203,nome:'BATERIA IPHONE 12',valorVenda:55.40};
+catalog.push(quotedBattery);
+await core.run("INSERT INTO products(id,name,search,category,data,synced) VALUES(203,?,?,'Peças',?,?)",quotedBattery.nome,quotedBattery.nome.toLowerCase(),JSON.stringify(quotedBattery),Date.now());
+visionOutput={kind:'part',items:[{part:'bateria',model:'iPhone 12'}]};
+await photoTurn(photoPhone,'photo-new-request',{caption:'Quanto custa essa peça?'});
+assert.match(outbound.at(-1).payload.message,/55,40/);assert.doesNotMatch(outbound.at(-1).payload.message,/89,90|129,90/);
+const blurry='5517999870002';
+visionOutput=unclear;await photoTurn(blurry,'photo-blur');assert.match(outbound.at(-1).payload.message,/qual é a peça e para qual aparelho/i);assert.doesNotMatch(outbound.at(-1).payload.message,/R\$/);assert.equal((await getChat(blurry)).status,'bot');
+
+const partialPhotoPhone='5517999870003';
+visionOutput={kind:'part',items:[{part:'tela',model:''}]};await photoTurn(partialPhotoPhone,'photo-no-model');
+assert.match(outbound.at(-1).payload.message,/modelo/i);assert.doesNotMatch(outbound.at(-1).payload.message,/R\$/);
+const count=visionCalls;await event({phone:partialPhotoPhone,messageId:'photo-confirm-model',text:{message:'iPhone 12'}});
+assert.equal(visionCalls,count);assert.match(outbound.at(-1).payload.message,/89,90/);
+
+const paid='5517999870004';visionOutput={kind:'team',items:[]};
+await photoTurn(paid,'photo-receipt');assert.match(outbound.at(-1).payload.message,/equipe conferir/i);assert.doesNotMatch(outbound.at(-1).payload.message,/pago|confirmado|R\$/i);assert.equal((await getChat(paid)).status,'human');
+const whileHuman=visionCalls,afterManual=outbound.length;
+await photoTurn(paid,'photo-while-team');assert.equal(visionCalls,whileHuman);assert.equal(outbound.length,afterManual);
+
+visionError=true;
+await photoTurn('5517999870005','photo-provider-failure');
+assert.match(outbound.at(-1).payload.message,/reenviar/);assert.equal(await (await import('../lib/server/ceci-production-health.ts')).productionIncident(),null);
+await photoTurn('5517999870006','caption-even-if-image-unavailable',{caption:'Tela iPhone 12'});
+assert.match(outbound.at(-1).payload.message,/89,90/);
+const onceBefore=visionCalls;
+await photoTurn('5517999870007','photo-once',{viewOnce:true});assert.equal(visionCalls,onceBefore);
+console.log('PASS vision: image bytes remain private; visual label -> exact live catalog prices; unreadable and partial photos ask only for missing info; receipts and claimed chats stay with the team; vision outage and view-once isolated.');
+sql.close();

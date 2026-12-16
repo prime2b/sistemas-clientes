@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 116.
-- Commit de origem: `a5652f2bb7da4d87a97a6b0c3499d0db59dba747`.
+- Sites: versão 117.
+- Commit de origem: `1d017829540cca3f9618a5be6065030b9b8dbb73`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Leitura de fotos do WhatsApp
+
+A Ceci pode usar peças e modelos legíveis nas fotos para pesquisar o catálogo. Os preços são sempre consultados no MercadoPhone; imagens ambíguas geram uma pergunta e comprovantes seguem para conferência humana.
 
 ## Nova cotação no dia seguinte
 

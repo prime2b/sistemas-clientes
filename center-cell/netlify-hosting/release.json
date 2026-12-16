@@ -1,6 +1,6 @@
 {
-  "version": 116,
-  "sourceCommit": "a5652f2bb7da4d87a97a6b0c3499d0db59dba747",
-  "release": "Retomar cotações no dia seguinte mesmo com uma resposta de ontem recebida após a meia-noite",
+  "version": 117,
+  "sourceCommit": "1d017829540cca3f9618a5be6065030b9b8dbb73",
+  "release": "Ler fotos dos clientes no WhatsApp e consultar o catálogo com a identificação visível",
   "date": "2026-12-16"
 }

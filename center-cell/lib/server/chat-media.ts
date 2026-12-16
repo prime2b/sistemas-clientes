@@ -119,10 +119,12 @@ export async function serveMedia(user:AppUser,request:Request,id:string,download
  if(range)headers.set('Content-Range',`bytes ${range.offset}-${range.offset+range.length-1}/${head.size}`);
  return new Response(object?.body||null,{status:range?206:200,headers});
 }
-export async function readAudioFile(id:string){
+export const readAudioFile=(id:string)=>readCustomerMediaFile(id,'audio');
+export async function readCustomerMediaFile(id:string,kind:'audio'|'image',max=MAX_MEDIA_BYTES){
+ if(!safeId(id))return null;
  const row=await core.one("SELECT media_data FROM messages WHERE id=? AND role='user' AND deleted_at=0",id),media=parseMedia(row?.media_data);
- if(!media||media.kind!=='audio'||media.state!=='ready')return null;
- const object=await storage().get(fileKey(id));if(!object||object.size>MAX_MEDIA_BYTES||object.size<=0)return null;
+ if(!media||media.kind!==kind||media.state!=='ready'||media.size>max)return null;
+ const object=await storage().get(fileKey(id));if(!object||object.size>max||object.size<=0)return null;
  return {media,bytes:await object.arrayBuffer()};
 }
 export async function cleanupUploadParts(id:string,size:number){const b=bucket();if(!b)return;const count=Math.ceil(size/MEDIA_CHUNK_BYTES);if(count>0&&count<=8)await b.delete(Array.from({length:count},(_,i)=>partKey(id,i)));}

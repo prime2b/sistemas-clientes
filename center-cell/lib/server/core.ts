@@ -202,7 +202,7 @@ export async function beginCeciSession(id:string,firstMessageId:string,day?:stri
 export async function forgetCeciMemory(id:string){await run('DELETE FROM settings WHERE key IN (?,?)','ceci:memory:'+id,'ceci:progress:'+id);}
 export type CeciReply={body:string;handoff:boolean;card?:ChatCardData;parts?:{body:string;card?:ChatCardData}[];target:number;result:AgentResult;quoteId:string;deletedCount:number};
 export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:number}):Promise<CeciReply|undefined>{
-  const replyStarted=Date.now();
+  let replyStarted=Date.now();
   let c=await one('SELECT * FROM conversations WHERE id=?',id);
   if(!c||c.status!=='bot')return;
   const inbound=await latestCeciInbound(id);
@@ -221,12 +221,21 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   };
   const active=()=>options?.signal?.aborted?Promise.reject(new Error('CECI_TIMEOUT')):(checking??=readActive().finally(()=>{checking=undefined;}));
   await active();
+  const imageReads=new Map<string,import('../chat-media').ImageReading>();
   // Convert all unanswered voice fragments in this turn before determining the
   // product or calling the conversation model, retaining the original attachment.
   if(c.channel==='whatsapp_web'){
     const [start,ack,agent]=await Promise.all([getSetting('ceci:session:'+id),getSetting('ceci:answered:'+id),one("SELECT MAX(rowid) AS seq FROM messages WHERE conversation_id=? AND role='agent' AND author_id!='whatsapp-auto-greeting' AND deleted_at=0 AND rowid<=?",id,target)]);
     const firstSeq=Number(start?.firstSeq||0),answered=Number(ack?.seq||0),lastAgent=Number(agent?.seq||0);
     const audio=await all("SELECT id,media_data FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='audio' ORDER BY rowid",id,Math.max(firstSeq-1,answered,lastAgent),target);
+    const photos=await all("SELECT id FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 AND rowid>? AND rowid<=? AND CASE WHEN json_valid(media_data) THEN json_extract(media_data,'$.kind') END='image' ORDER BY rowid DESC LIMIT 2",id,Math.max(firstSeq-1,answered,lastAgent),target);
+    if(photos.length){
+      const {readImage}=await import('./ceci-vision');
+      const seen=await Promise.all(photos.map(async photo=>[String(photo.id),await readImage(photo.id,options?.signal)] as const));
+      for(const [message,reading] of seen)imageReads.set(message,reading);
+      await active();
+      replyStarted=Date.now(); // Catalog still gets a meaningful lookup window after image analysis.
+    }
     if(audio.length){const {transcribeAudio}=await import('./ceci-audio');for(const message of audio){await active();await transcribeAudio(message.id,options?.signal||AbortSignal.timeout(25000));}
       // The same context guard used for the first text also applies to speech.
       const first=await one("SELECT rowid AS seq,body FROM messages WHERE conversation_id=? AND role='user' AND deleted_at=0 ORDER BY rowid LIMIT 1",id);
@@ -237,8 +246,30 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
   const sessionStart=Number(session?.firstSeq||0);const dailyCatalog=!!session?.day&&(await (await import('./daily-inbox')).sessionPolicy()).mode==='daily';
-  const history=await all("SELECT rowid AS seq,id,role,body,card_data,created FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
-  const storedMessages=history.reverse() as {seq:number;id:string;role:string;body:string;created:number}[];
+  const history=await all("SELECT rowid AS seq,id,role,body,card_data,created,CASE WHEN json_valid(media_data) AND json_extract(media_data,'$.kind')='image' THEN media_data END AS photo FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const rawMessages=history.reverse() as {seq:number;id:string;role:string;body:string;created:number;photo?:string}[];
+  const photoGeneric=(caption:string)=>!caption.trim()||/^(?:oi|olá|bom dia|boa tarde|boa noite|foto|foto da peça|essa|esse|essa peça|esse modelo|quanto (?:custa|fica)(?: (?:essa|esse|esta|este)(?: peça| produto| modelo)?)?|qual (?:é )?o (?:valor|preço)(?: (?:dessa|desse) (?:peça|produto))?|valor|preço|vocês têm|vcs tem|tem essa peça|tem essa|tem esse|tem|cotação|orçamento)[.!?\s]*$/iu.test(caption.trim());
+  let visualInTurn=false,photoNeedsTeam=false,photoUnreadable=false,photoUnavailable=false;
+  const storedMessages=rawMessages.flatMap(m=>{
+    const photo=parseMedia(m.photo);
+    if(photo?.kind!=='image'||m.role!=='user')return [m];
+    const observed=imageReads.get(m.id)||photo.imageReading;
+    const caption=photo.caption.trim(),generic=photoGeneric(caption);
+    if(imageReads.has(m.id)){
+      if(observed?.kind==='team')photoNeedsTeam=true;
+      if(generic&&(observed?.kind==='unavailable'||!observed))photoUnavailable=true;
+      if(generic&&observed?.kind==='unclear')photoUnreadable=true;
+    }
+    if(observed?.kind!=='part')return generic?[]:[{...m,body:caption}];
+    const typed=generic?null:catalogFollowupLines(caption),typedPart=typed?.length===1&&typed[0].family&&!typed[0].device&&!typed[0].sku;
+    const visible=observed.items.map(item=>[item.part,item.model].filter(Boolean).join(' '));
+    // Preserve a typed request. Only complete a typed part with a legible
+    // model from the photo when the two observations describe the same item.
+    const sole=observed.items.length===1?observed.items[0]:null;
+    const fromPhoto=generic?visible.join('\n'):typedPart&&sole?.model&&(!sole.part||catalogFollowupLines(sole.part)?.[0]?.family===typed?.[0]?.family)?caption+' '+sole.model:'';
+    if(fromPhoto&&imageReads.has(m.id))visualInTurn=true;
+    return fromPhoto||!generic?[{...m,body:fromPhoto||caption}]:[];
+  });
   const messages=storedMessages.flatMap(m=>{if(m.role!=='user')return [m];const body=purchaseText(m.body);return body?[{...m,body}]:[];});
   const {dailyGreeting}=await import('../ceci-session-policy');const newGreeting=dailyCatalog&&messages.length>0&&messages.length<=4&&messages.every(m=>m.role==='user'&&dailyGreeting(m.body));
   const quickOpening=c.channel==='whatsapp_web'&&productionConfig.flowMode==='catalog_handoff'&&productionConfig.catalogPricing==='lojista'&&c.profile!=='consumidor_final'&&(openingGreeting(messages)||newGreeting);
@@ -258,6 +289,14 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
     memory.listClarifications=memory.listClarifications.map(purchaseText).filter(Boolean);
     memory.pending=memory.pending.split('; ').filter(l=>!/^\s*\[(?:figurinha|sticker)\]/i.test(l)).join('; ');
     if(!memory.listClarifications.length&&memory.nextAction==='Esclarecer o item pendente.')memory.nextAction='';
+  }
+  const tail=messages.slice(messages.findLastIndex(m=>m.role!=='user')+1);
+  const photoOnly=!tail.some(m=>!photoGeneric(m.body));
+  if(photoNeedsTeam||photoOnly&&(photoUnreadable||photoUnavailable)){
+    const body=photoNeedsTeam?'Recebi a imagem. Vou passar para a equipe conferir com você.':photoUnavailable?'Não consegui abrir a foto aqui. Pode reenviar como uma foto normal ou me dizer a peça e o modelo?':'Não consegui identificar a peça e o modelo com segurança pela foto. Pode me dizer qual é a peça e para qual aparelho?';
+    const handoff=photoNeedsTeam?{reason:'atendimento_humano' as const,summary:'O cliente enviou uma imagem que precisa de conferência da equipe. Nenhum pagamento ou dado do documento foi confirmado.',quoteId:null,messageId:inbound.id}:undefined;
+    await active();
+    return {body,handoff:!!handoff,target,deletedCount,quoteId:'',result:{text:body,nextStep:'',memory,profile,checkedAt:0,previousQuoteId:memory.currentQuoteId,...(handoff?{handoff}:{})}};
   }
   const latestCard=await one("SELECT card_data,created FROM messages WHERE conversation_id=? AND rowid>=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.type') ELSE NULL END='quote' ORDER BY rowid DESC LIMIT 1",id,sessionStart);
   const card=latestCard?parseChatCard(latestCard.card_data):null;
@@ -311,7 +350,7 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   const followupTurn=afterQueue?storedMessages.slice(storedMessages.findLastIndex(m=>m.role!=='user')+1).filter(m=>m.seq>afterQueue):[];
   const followup=followupTurn.length&&!memory.listClarifications?.length&&catalogFollowupLines(followupTurn.at(-1)!.body)
     ?catalogFollowupLines(followupTurn.filter(m=>catalogFollowupLines(m.body)).map(m=>m.body).join('\n')):null;
-  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?(followup||planPieces(storedMessages,memory.listClarifications)):null;
+  const lines=cfg.flowMode==='catalog_handoff'&&profile==='lojista'?(followup||planPieces(storedMessages,memory.listClarifications)||(visualInTurn?catalogFollowupLines(tail.map(m=>m.body).join('\n')):null)):null;
   // Old open chats may already have displayed the prices and asked about a
   // sticker. On a simple acknowledgement, finish the handoff without re-quoting.
   if(cfg.flowMode==='catalog_handoff'&&staleStickerOnly&&memory.lastOptions.length&&!lines&&/^(?:ok|obg|obrigad[oa]|valeu|blz|beleza|certo|sim|isso|era (?:s[oó] )?(?:isso|a figurinha)|[ée] (?:s[oó] )?(?:isso|uma figurinha))[ !.]*$/i.test(messages.at(-1)?.body.trim()||'')){
