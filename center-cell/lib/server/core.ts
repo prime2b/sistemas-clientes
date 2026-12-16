@@ -246,13 +246,15 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   await active();
   const [productionConfig,key,session]=await Promise.all([config(),secret('OPENAI_API_KEY'),getSetting('ceci:session:'+id)]);
   const sessionStart=Number(session?.firstSeq||0);const dailyCatalog=!!session?.day&&(await (await import('./daily-inbox')).sessionPolicy()).mode==='daily';
-  const history=await all("SELECT rowid AS seq,id,role,body,card_data,created,CASE WHEN json_valid(media_data) AND json_extract(media_data,'$.kind')='image' THEN media_data END AS photo FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
-  const rawMessages=history.reverse() as {seq:number;id:string;role:string;body:string;created:number;photo?:string}[];
+  const history=await all("SELECT rowid AS seq,id,role,body,card_data,created,CASE WHEN json_valid(media_data) AND json_extract(media_data,'$.kind')='image' THEN media_data END AS photo,CASE WHEN json_valid(media_data) AND json_extract(media_data,'$.kind') IN ('video','document') THEN media_data END AS supportMedia FROM messages WHERE conversation_id=? AND rowid<=? AND rowid>=? AND deleted_at=0 AND role IN ('user','assistant','agent') AND id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fallback-%' AND author_id NOT IN ('whatsapp-auto-greeting','whatsapp-social') ORDER BY rowid DESC LIMIT 40",id,target,sessionStart);
+  const rawMessages=history.reverse() as {seq:number;id:string;role:string;body:string;created:number;photo?:string;supportMedia?:string}[];
   const photoGeneric=(caption:string)=>!caption.trim()||/^(?:oi|olá|bom dia|boa tarde|boa noite|foto|foto da peça|essa|esse|essa peça|esse modelo|quanto (?:custa|fica)(?: (?:essa|esse|esta|este)(?: peça| produto| modelo)?)?|qual (?:é )?o (?:valor|preço)(?: (?:dessa|desse) (?:peça|produto))?|valor|preço|vocês têm|vcs tem|tem essa peça|tem essa|tem esse|tem|cotação|orçamento)[.!?\s]*$/iu.test(caption.trim());
   let visualInTurn=false,photoNeedsTeam=false,photoUnreadable=false,photoUnavailable=false;
   const storedMessages=rawMessages.flatMap(m=>{
     const photo=parseMedia(m.photo);
-    if(photo?.kind!=='image'||m.role!=='user')return [m];
+    if(m.role!=='user')return [m];
+    if(m.supportMedia){const caption=parseMedia(m.supportMedia)?.caption?.trim();return caption?[{...m,body:caption}]:[];}
+    if(photo?.kind!=='image')return [m];
     const observed=imageReads.get(m.id)||photo.imageReading;
     const caption=photo.caption.trim(),generic=photoGeneric(caption);
     if(imageReads.has(m.id)){
@@ -292,6 +294,42 @@ export async function chatReply(id:string,options?:{signal?:AbortSignal;target?:
   }
   const tail=messages.slice(messages.findLastIndex(m=>m.role!=='user')+1);
   const photoOnly=!tail.some(m=>!photoGeneric(m.body));
+  if(c.channel==='whatsapp_web'){
+    const {supportReply,supportTopic,wantsAttendant,plausibleProduct,newProductQuestion}=await import('./ceci-support');
+    const rawTurn=rawMessages.slice(rawMessages.findLastIndex(m=>m.role!=='user')+1);
+    const captionOf=(m:typeof rawMessages[number])=>{const file=parseMedia(m.photo||m.supportMedia);return file?file.caption:m.body;};
+    const customerText=rawTurn.map(captionOf).join('\n').trim();
+    const explicitHuman=wantsAttendant(customerText);
+    // An explicit request about an order, invoice, warranty or video takes
+    // priority over product names used just to explain that request.
+    const plainTopic=supportTopic(customerText);
+    const attachment=rawTurn.map(m=>parseMedia(m.photo||m.supportMedia)).filter(Boolean).at(-1);
+    const visualQuote=visualInTurn&&!plainTopic&&(!memory.support||/pre[cç]o|valor|quanto|cota[cç][aã]o|or[cç]amento|voc[eê]s t[eê]m/i.test(customerText));
+    const nextPieces=memory.support?catalogFollowupLines(customerText):null;
+    const explicitProductList=!!nextPieces?.length&&nextPieces.every(line=>line.family&&line.device||line.sku)&&!/^(?:#?\d+)$/.test(customerText);
+    const newQuote=newProductQuestion(customerText)||!plainTopic&&(visualQuote||explicitProductList||!memory.support&&plausibleProduct(customerText));
+    const pendingQuote=!!memory.listClarifications?.length||!!memory.currentQuoteId;
+    const followupSale=/^\s*(?:obrigad[oa]|ok|certo|combinado|perfeito|beleza|valeu|sim|nao|não|pode separar|pode mandar|vou levar|fico com|quero essa|quero esse)\b/i.test(customerText);
+    const topic=plainTopic||(photoNeedsTeam?'arquivo':memory.support?.topic||supportTopic(customerText,attachment))||'geral';
+    const inferredSupport=!newQuote&&(!pendingQuote||!!plainTopic||!!attachment||!!memory.support)&&(!followupSale||!!plainTopic||!!attachment||!!memory.support);
+    const useSupport=explicitHuman||(!newQuote||photoNeedsTeam)&&(photoNeedsTeam||!!plainTopic||!!attachment||!!memory.support&&inferredSupport||
+      inferredSupport&&!quickOpening&&!newGreeting&&!!customerText&&dailyCatalog);
+    // Keep the current photo quotation clarification when they asked for a price.
+    if(useSupport&&!(explicitHuman===false&&!plainTopic&&!photoNeedsTeam&&photoOnly&&(photoUnreadable||photoUnavailable)&&/pre[cç]o|valor|quanto|cota[cç][aã]o|or[cç]amento/i.test(customerText))){
+      const recent=rawMessages.slice(-9).map(m=>{
+        const file=parseMedia(m.photo||m.supportMedia);
+        const observed=imageReads.get(m.id);
+        return {role:m.role,body:captionOf(m),media:file&&observed?{...file,imageReading:observed}:file};
+      });
+      const support=await supportReply({model:cfg.model,key,instructions:cfg.instructions,hours:cfg.hours,topic,state:memory.support,recent,customerText,explicitHuman,photoNeedsReview:photoNeedsTeam,signal:options?.signal});
+      await active();
+      memory.support=support.state;memory.introduced=true;
+      const handoff=support.handoff?{reason:'atendimento_geral',summary:support.summary||'Cliente pediu ajuda com o atendimento geral.',quoteId:null,messageId:inbound.id}:undefined;
+      if(handoff){memory.pending='Conferir a solicitação e os anexos da conversa.';memory.nextAction='Continuar com o atendimento humano sem pedir novamente os dados enviados.';}
+      return {body:support.body,handoff:!!handoff,target,deletedCount,quoteId:'',result:{text:support.body,nextStep:'',memory,profile:c.profile,checkedAt:0,previousQuoteId:'',...(handoff?{handoff}:{})}};
+    }
+    if(newQuote||pendingQuote)delete memory.support;
+  }
   if(photoNeedsTeam||photoOnly&&(photoUnreadable||photoUnavailable)){
     const body=photoNeedsTeam?'Recebi a imagem. Vou passar para a equipe conferir com você.':photoUnavailable?'Não consegui abrir a foto aqui. Pode reenviar como uma foto normal ou me dizer a peça e o modelo?':'Não consegui identificar a peça e o modelo com segurança pela foto. Pode me dizer qual é a peça e para qual aparelho?';
     const handoff=photoNeedsTeam?{reason:'atendimento_humano' as const,summary:'O cliente enviou uma imagem que precisa de conferência da equipe. Nenhum pagamento ou dado do documento foi confirmado.',quoteId:null,messageId:inbound.id}:undefined;
@@ -544,7 +582,7 @@ export async function publishCeciReply(id:string,reply:CeciReply){
 
     if(simulation)await run("UPDATE conversations SET status='human' WHERE id=?",id);
     if(result.handoff.reason==='compra_confirmada')await run("UPDATE messages SET card_data=json_set(card_data,'$.status','approved') WHERE conversation_id=? AND deleted_at=0 AND CASE WHEN json_valid(card_data) THEN json_extract(card_data,'$.id') ELSE NULL END=?",id,result.handoff.quoteId);
-    const label=result.handoff.reason==='compra_confirmada'?'Compra confirmada após cotação':result.handoff.reason==='catalogo_listado'?'Produtos listados · aguardando atendente':result.handoff.reason;
+    const label=result.handoff.reason==='compra_confirmada'?'Compra confirmada após cotação':result.handoff.reason==='catalogo_listado'?'Produtos listados · aguardando atendente':result.handoff.reason==='atendimento_geral'?'Atendimento geral · conferência da equipe':result.handoff.reason;
     const order=result.memory.cart.map(item=>`${item.quantity} × ${result.memory.products.find(p=>p.id===item.productId)?.name||'Produto'} (cód. ${item.productId})`).join('\n');
     const note='Encaminhamento automático: '+label+'\nResponsável: '+attendant+'\nResumo: '+result.handoff.summary+'\nPedido em contexto: '+(order||'Nenhum item definido')+'\nOrçamento apresentado: '+(previousQuoteId||'Nenhum')+'\nPendência: '+result.memory.pending+'\nPróxima ação: '+result.memory.nextAction;
     if(queued&&!simulation){

@@ -1,5 +1,6 @@
 import * as core from './core';
 import * as zapi from './zapi';
+import {supportTopic,wantsAttendant} from './ceci-support';
 import {catalogFollowupLines} from './ceci-piece-list';
 import {businessDay,nativeGreeting,NATIVE_GREETING,NATIVE_GREETING_AUTHOR,independentQuote,type SessionMode} from '../ceci-session-policy';
 import {mediaBody,parseMedia,type ChatMedia} from '../chat-media';
@@ -20,7 +21,7 @@ const commercialFilter="id NOT LIKE 'holiday-notice-%' AND id NOT LIKE 'daily-fa
 function trustedReceipt(row:Row|null){const m=parseMedia(row?.media_data);return !!m&&m.kind==='document'&&/^compra\d+\.pdf$/i.test(m.name)&&/obrigado pela prefer[eê]ncia.*recibo/i.test(m.caption||String(row?.body||''));}
 /** Daily ownership depends on actions of the current visit, not a rolling 24h
  * history marker. A real claim, reply or handoff within the visit still wins. */
-export async function dailyDecision(c:Row|null,day:string,text:string,previousSession?:Row|null,photoQuote=false):Promise<{newSession:boolean;human:boolean;reason:string;knownAt:number;lastAt:number;catalogSince?:number}>{
+export async function dailyDecision(c:Row|null,day:string,text:string,previousSession?:Row|null,photoQuote=false,queuedSupport=false):Promise<{newSession:boolean;human:boolean;reason:string;knownAt:number;lastAt:number;catalogSince?:number}>{
  if(!c)return {newSession:true,human:false,reason:'new_contact',knownAt:0,lastAt:0};
  const id=String(c.id),session=previousSession===undefined?await core.getSetting('ceci:session:'+id):previousSession;
  if(session?.day===day&&c.status==='bot'&&!c.assigned&&!c.assigned_user_id&&!Number(c.claimed_at||0))return {newSession:false,human:false,reason:'current_bot',knownAt:Number(session.knownAt||0),lastAt:Number(c.last_inbound||0)};
@@ -43,7 +44,7 @@ export async function dailyDecision(c:Row|null,day:string,text:string,previousSe
  // A sales queue is available to the team, but an unclaimed catalog-only
  // handoff is not a human reply. Recognize v110 notes only with their own card.
  if(currentOwner&&session?.day===day&&businessDay(noteAt)===day&&!claimAt&&!c.assigned&&!c.assigned_user_id&&
-    businessDay(humanAt)!==day&&ownerNote&&(catalogFollowupLines(text)||photoQuote)){
+    businessDay(humanAt)!==day&&ownerNote&&(catalogFollowupLines(text)||photoQuote||queuedSupport)){
   const nid=String(ownerNote.id),prefix='ceci-'+id+'-',suffix='-handoff';
   const serverNote=nid.startsWith(prefix)&&nid.endsWith(suffix)&&/^\d+$/.test(nid.slice(prefix.length,-suffix.length));
   const named=String(ownerNote.heading).split('\n')[0]==='Encaminhamento automático: Produtos listados · aguardando atendente';
@@ -132,7 +133,10 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
   archive();return;
  }
  const photoQuote=media?.kind==='image'&&media.state!=='unavailable'&&/^(?:quanto (?:custa|fica)(?: (?:essa|esse|esta|este)(?: peça| produto| modelo)?)?|qual (?:é )?o (?:valor|preço)(?: (?:dessa|desse) (?:peça|produto))?|cotação|orçamento|valor|preço)[.!? ]*$/iu.test(media.caption.trim());
- let [decision,paused]=await Promise.all([dailyDecision(c,day,text,previousSession,photoQuote),core.getSetting('ceci:manualPause')]);
+ const expressed=media?.caption||text;
+ const buying=/\b(?:vou (?:pagar|levar|comprar)|fico com|pode separar|prefiro (?:pix|cart[aã]o|retirar)|pago no pix|confirmo a compra|fecha o pedido)\b/i.test(expressed);
+ const queuedSupport=wantsAttendant(expressed)||(!buying&&!!supportTopic(expressed))||media?.kind==='video'||media?.kind==='document';
+ let [decision,paused]=await Promise.all([dailyDecision(c,day,text,previousSession,photoQuote,queuedSupport),core.getSetting('ceci:manualPause')]);
  // History-list markers alone never block a genuine new daily visit; actual
  // human sends observed today still do, except a verified completed sale.
  const protectedHuman=await protectedContact(instance,[phone,alias],c?.id,{knownAt:decision.knownAt,dailyDay:day});
@@ -151,7 +155,7 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
   const live=inbound;
   if(live?.status==='bot'&&!live.assigned&&!live.assigned_user_id&&!Number(live.claimed_at||0))accepted=true;
   if(live?.status==='human'&&!live.assigned&&!live.assigned_user_id&&!Number(live.claimed_at||0)){
-   const again=await dailyDecision(live,day,text,previousSession,photoQuote);
+   const again=await dailyDecision(live,day,text,previousSession,photoQuote,queuedSupport);
    if(again.reason==='catalog_followup'){
     const move=await core.run("UPDATE conversations SET status='bot' WHERE id=? AND status='human' AND assigned='' AND assigned_user_id='' AND claimed_at=0 AND updated=?",id,live.updated);
     accepted=!!move.meta.changes;decision=again;
@@ -164,5 +168,6 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
  if(decision.catalogSince)await core.run("UPDATE settings SET value=json_set(value,'$.catalogSince',?) WHERE key=? AND json_extract(value,'$.day')=? AND COALESCE(json_extract(value,'$.catalogSince'),0)<?",decision.catalogSince,'ceci:session:'+id,day,decision.catalogSince);
  await core.setting('ceci:routeGuard:'+id,{messageId,epoch,phones:[phone,alias].filter(Boolean),knownAt:decision.knownAt,dailyDay:day});
  if(decision.newSession)console.info('ceci_daily_session_started',decision.reason);
- defer(runDaily(id,seq,!!media&&!audio&&media.kind!=='image'&&!(media.kind==='sticker'&&media.caption)||!text&&!audio&&media?.kind!=='image').catch(()=>console.warn('ceci_daily_dispatch_failed')));
+ const handledMedia=media?.kind==='image'||media?.kind==='video'||media?.kind==='document';
+ defer(runDaily(id,seq,!audio&&!handledMedia&&(media?!(media.kind==='sticker'&&media.caption):!text)).catch(()=>console.warn('ceci_daily_dispatch_failed')));
 }

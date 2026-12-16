@@ -69,12 +69,31 @@ console.log('PASS voice: actual Ogg fixture from documented Backblaze URL, authe
 await core.setting('ceci:sessionPolicy',{mode:'daily',updatedAt:Date.now()});
 const priorFetch=globalThis.fetch,photoPng=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZX0AAAAASUVORK5CYII=','base64');
 const labeled={kind:'part',items:[{part:'tela',model:'iPhone 12'}]},unclear={kind:'unclear',items:[]};
-let visionCalls=0,visionOutput=labeled,visionError=false;
+let visionCalls=0,visionOutput=labeled,visionError=false,supportCalls=0,lastSupportInput,supportOverride;
+const supportResponse=(req)=>{
+ supportCalls++;lastSupportInput=req;
+ const last=req.conversa.at(-1),text=req.conversa.map(x=>x.texto).join(' '),used=req.pergunta_ja_feita;
+ if(supportOverride)return supportOverride;
+ if(req.foto_precisa_conferencia&&!used)return {next:'ask',reply:'Recebi a imagem. Ela é de qual pedido?'};
+ if(req.assunto==='foto'&&req.conversa.at(-1).leitura==='unclear')return {next:'ask',reply:'Recebi a foto. O que você quer que eu confira nela?'};
+ if(req.assunto==='foto'&&req.conversa.at(-1).leitura==='unavailable')return {next:'ask',reply:'Não consegui abrir a foto. Pode reenviar ou contar o que você precisa?'};
+ if(last.arquivo==='video'&&!used)return {next:'ask',reply:'Recebi o vídeo. O que acontece nele com a peça?'};
+ if(req.assunto==='garantia'&&!used)return {next:'ask',reply:'Poxa, me conta o que aconteceu com a peça?'};
+ if(req.assunto==='nota'&&!used)return {next:'ask',reply:'Recebi a nota. Você precisa da segunda via ou de alguma correção?'};
+ if(/pedido 12345/i.test(text))return {next:'team',reply:'Entendi o que precisa ser conferido no pedido.'};
+ return {next:'ask',reply:'Me conta um pouco mais do que você precisa?'};
+};
 globalThis.fetch=async(input,init={})=>{
  const url=new URL(String(input));
  if(url.href==='https://storage.googleapis.com/fixture/photo.png')return new Response(photoPng,{headers:{'content-type':'image/png'}});
  if(url.hostname==='api.openai.com'&&url.pathname==='/v1/responses'){
   const body=JSON.parse(init.body);
+  if(body.text?.format?.name==='ceci_atendimento_geral'){
+    assert.match(body.instructions,/não de cotação/);
+    const context=JSON.parse(body.input[0].content);
+    assert.ok(!JSON.stringify(context).includes('storage.googleapis.com'));
+    return Response.json({output_text:JSON.stringify(supportResponse(context))});
+  }
   if(body.model==='gpt-5-mini'){
    visionCalls++;assert.equal(body.store,false);assert.equal(body.text.format.type,'json_schema');
    assert.equal(body.input[0].content[0].type,'input_image');
@@ -108,7 +127,7 @@ visionOutput={kind:'part',items:[{part:'bateria',model:'iPhone 12'}]};
 await photoTurn(photoPhone,'photo-new-request',{caption:'Quanto custa essa peça?'});
 assert.match(outbound.at(-1).payload.message,/55,40/);assert.doesNotMatch(outbound.at(-1).payload.message,/89,90|129,90/);
 const blurry='5517999870002';
-visionOutput=unclear;await photoTurn(blurry,'photo-blur');assert.match(outbound.at(-1).payload.message,/qual é a peça e para qual aparelho/i);assert.doesNotMatch(outbound.at(-1).payload.message,/R\$/);assert.equal((await getChat(blurry)).status,'bot');
+visionOutput=unclear;await photoTurn(blurry,'photo-blur');assert.match(outbound.at(-1).payload.message,/o que você quer que eu confira nela/i);assert.doesNotMatch(outbound.at(-1).payload.message,/R\$/);assert.equal((await getChat(blurry)).status,'bot');
 
 const partialPhotoPhone='5517999870003';
 visionOutput={kind:'part',items:[{part:'tela',model:''}]};await photoTurn(partialPhotoPhone,'photo-no-model');
@@ -117,7 +136,9 @@ const count=visionCalls;await event({phone:partialPhotoPhone,messageId:'photo-co
 assert.equal(visionCalls,count);assert.match(outbound.at(-1).payload.message,/89,90/);
 
 const paid='5517999870004';visionOutput={kind:'team',items:[]};
-await photoTurn(paid,'photo-receipt');assert.match(outbound.at(-1).payload.message,/equipe conferir/i);assert.doesNotMatch(outbound.at(-1).payload.message,/pago|confirmado|R\$/i);assert.equal((await getChat(paid)).status,'human');
+await photoTurn(paid,'photo-receipt');assert.match(outbound.at(-1).payload.message,/qual pedido/i);assert.doesNotMatch(outbound.at(-1).payload.message,/pago|confirmado|R\$/i);assert.equal((await getChat(paid)).status,'bot');
+await event({phone:paid,messageId:'receipt-order',text:{message:'É do pedido 12345.'}});
+assert.equal((await getChat(paid)).status,'human');assert.match(outbound.at(-1).payload.message,/equipe conferir/i);
 const whileHuman=visionCalls,afterManual=outbound.length;
 await photoTurn(paid,'photo-while-team');assert.equal(visionCalls,whileHuman);assert.equal(outbound.length,afterManual);
 
@@ -128,5 +149,43 @@ await photoTurn('5517999870006','caption-even-if-image-unavailable',{caption:'Te
 assert.match(outbound.at(-1).payload.message,/89,90/);
 const onceBefore=visionCalls;
 await photoTurn('5517999870007','photo-once',{viewOnce:true});assert.equal(visionCalls,onceBefore);
+const videoPhone='5517999870008';const supportStart=supportCalls;visionError=false;
+await event({phone:videoPhone,messageId:'video-nonquote',video:{...payloads[2].video,caption:'A tela que comprei veio com defeito'}});
+assert.equal((await getChat(videoPhone)).status,'bot');assert.match(outbound.at(-1).payload.message,/recebi o vídeo/i);
+assert.equal(lastSupportInput.conversa.at(-1).leitura,'somente legenda e tipo; conteúdo não verificado');
+await event({phone:videoPhone,messageId:'video-nonquote',video:payloads[2].video});
+assert.equal(supportCalls,supportStart+1);
+visionOutput=labeled;
+await photoTurn(videoPhone,'warranty-extra-photo');
+assert.equal((await getChat(videoPhone)).status,'bot');assert.doesNotMatch(outbound.at(-1).payload.message,/R\$|89,90|129,90/);
+assert.deepEqual(lastSupportInput.conversa.at(-1).indicios,labeled.items);
+await event({phone:videoPhone,messageId:'video-followup',text:{message:'A tela fica piscando. É a do pedido 12345.'}});
+assert.match(outbound.at(-1).payload.message,/equipe conferir/i);assert.equal((await getChat(videoPhone)).status,'human');
+const videoChat=await getChat(videoPhone);
+const videoNote=await core.one("SELECT body FROM messages WHERE conversation_id=? AND role='note' AND body LIKE 'Encaminhamento automático:%'",videoChat.id);
+assert.match(videoNote.body,/piscando/);assert.match(videoNote.body,/\[Vídeo\]/);
+
+const invoicePhone='5517999870009';
+await event({phone:invoicePhone,messageId:'nota-fiscal',document:{...payloads[3].document,fileName:'Nota-fiscal.pdf',caption:'Essa é a nota fiscal'}});
+assert.equal((await getChat(invoicePhone)).status,'bot');assert.match(outbound.at(-1).payload.message,/segunda via ou de alguma correção/);
+const beforeQuote=supportCalls;
+await event({phone:invoicePhone,messageId:'from-invoice-to-quote',text:{message:'Qual o preço da tela iPhone 12?'}});
+assert.equal(supportCalls,beforeQuote);assert.match(outbound.at(-1).payload.message,/89,90/);assert.match(outbound.at(-1).payload.message,/129,90/);
+
+const noPromise='5517999870010';
+supportOverride={next:'answer',reply:'O pagamento foi confirmado. Seu pedido saiu.'};
+await event({phone:noPromise,messageId:'no-payment-proof',text:{message:'Meu Pix caiu?'}});
+assert.doesNotMatch(outbound.at(-1).payload.message,/confirmado|saiu/);
+supportOverride=undefined;
+await event({phone:noPromise,messageId:'wants-human',text:{message:'Quero falar com alguém da equipe.'}});
+assert.equal((await getChat(noPromise)).status,'human');
+const waits='5517999870011';
+supportOverride={next:'team',reply:'Entendi.'};
+await event({phone:waits,messageId:'unspecified-video',video:{...payloads[2].video,caption:''}});
+assert.equal((await getChat(waits)).status,'bot');assert.match(outbound.at(-1).payload.message,/o que acontece no vídeo/);
+await event({phone:waits,messageId:'unspecified-video-answer',text:{message:'Não sei explicar.'}});
+assert.equal((await getChat(waits)).status,'human');assert.match(outbound.at(-1).payload.message,/equipe conferir/);
+supportOverride=undefined;
+console.log('PASS general support: PDF and video clarification before handoff, context copied to internal note, receipt with order reference, unsafe confirmation rejected, and return to exact quote without support interception.');
 console.log('PASS vision: image bytes remain private; visual label -> exact live catalog prices; unreadable and partial photos ask only for missing info; receipts and claimed chats stay with the team; vision outage and view-once isolated.');
 sql.close();

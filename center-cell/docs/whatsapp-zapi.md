@@ -135,3 +135,7 @@ Para respostas enviadas pelo aparelho da loja, a data utilizada é a do envio no
 ### Leitura de fotos pela Ceci
 
 Se a Ceci estiver atendendo, fotos JPG, PNG e WebP compartilhadas normalmente pelo WhatsApp podem informar a cotação. A foto é arquivada no mesmo armazenamento privado dos anexos e a leitura usa uma chamada de visão separada. São consideradas até duas imagens pendentes por turno, de até 4 MB cada. O histórico mantém a mídia e sua legenda originais e guarda apenas o tipo de peça e a identificação legível do modelo como pistas. Aparência sem rótulo não confirma modelo; preço e disponibilidade continuam sujeitos à consulta e conferência no MercadoPhone. A Ceci pede o dado faltante quando não dá para cotar, preserva a equipe em conversas assumidas e encaminha imagens de comprovantes para conferência humana.
+
+### Quando o cliente manda algo que não é cotação
+
+A Ceci atende assuntos gerais e usa o contexto já enviado, inclusive a legenda de fotos, PDFs e vídeos. Ela pode responder, pedir uma informação útil ou encaminhar a conversa com um resumo quando é preciso conferir um pedido, uma nota fiscal, uma garantia ou um pagamento. O recebimento de um comprovante não confirma pagamento. PDFs e vídeos são guardados para a equipe; a Ceci usa a legenda e o que o cliente contar sobre o conteúdo. Uma nova pergunta de preço ou sobre peças continua pelo fluxo existente do MercadoPhone.
