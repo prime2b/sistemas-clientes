@@ -4,11 +4,15 @@ Código-fonte da plataforma de atendimento da Center Cell, com a agente Ceci, ca
 
 ## Versão desta publicação
 
-- Sites: versão 115.
-- Commit de origem: `534baa923305ccbc18751d25efd0a82ded70b39c`.
+- Sites: versão 116.
+- Commit de origem: `a5652f2bb7da4d87a97a6b0c3499d0db59dba747`.
 - Aplicação: https://center-cell-atendimento.netlify.app
 - Origem: https://center-cell-atendimento.fredborrasca.chatgpt.site
 - Modelos e credenciais existentes preservados. Playground econômico continua separado da homologação e produção.
+
+## Nova cotação no dia seguinte
+
+No fluxo diário, a Ceci inicia a nova cotação sem herdar a atribuição ou os itens de ontem. O horário de envio das mensagens da atendente no WhatsApp determina o dia da atividade, inclusive quando chegam atrasadas pela integração.
 
 ## Atribuição na lista de conversas
 

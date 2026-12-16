@@ -1,6 +1,6 @@
 {
-  "version": 115,
-  "sourceCommit": "534baa923305ccbc18751d25efd0a82ded70b39c",
-  "release": "Exibir a atribuição confirmada e o nome da atendente na lista de conversas",
+  "version": 116,
+  "sourceCommit": "a5652f2bb7da4d87a97a6b0c3499d0db59dba747",
+  "release": "Retomar cotações no dia seguinte mesmo com uma resposta de ontem recebida após a meia-noite",
   "date": "2026-12-16"
 }

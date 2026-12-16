@@ -119,8 +119,17 @@ export async function routeDailyInbound(input:{c:Row|null;phone:string;alias:str
   if(own&&!greeting&&!olderSession&&!beforeSession&&moment&&businessDay(moment)===businessDay(Date.now())&&moment<=Date.now()+60000){const last=await core.one("SELECT MAX(created) AS at FROM messages WHERE conversation_id=? AND role IN ('assistant','agent') AND deleted_at=0",c.id);if(moment>=Number(last?.at||0)){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?) WHERE id=? AND status='bot'",moment,c.id);}}
   await core.addMessage(c.id,'note','Mensagem anterior do WhatsApp ('+(own?'equipe':'cliente')+'): '+(media?mediaBody(media):text||'[Mídia]'),'saved',messageId,undefined,undefined,undefined,media);archive();return;
  }
- if(own){if(!c)c=await createConversation({phone,name,status:greeting?'bot':'human'});if(!greeting){await protectObservedHumanContact(instance,[phone,alias],moment);await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?),archived_at=0 WHERE id=?",Date.now(),c.id);}
-  await core.addMessage(c.id,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',messageId,undefined,greeting?{id:NATIVE_GREETING_AUTHOR,name:'WhatsApp · Saudação automática'}:{id:'',name:'Equipe · WhatsApp'},undefined,media);archive();return;
+ if(own){
+  // A device reply belongs to the day it was sent. Delivery on the following
+  // day must not reopen an archive or make yesterday's operator today's owner.
+  const now=Date.now(),sentAt=Math.min(moment,now);
+  if(!c)c=await createConversation({phone,name,status:greeting?'bot':'human'});
+  if(!greeting){
+   await protectObservedHumanContact(instance,[phone,alias],sentAt);
+   if(businessDay(sentAt)===businessDay(now))await core.run("UPDATE conversations SET status='human',claimed_at=MAX(claimed_at,?),archived_at=0 WHERE id=?",sentAt,c.id);
+  }
+  await core.addMessage(c.id,'agent',media?mediaBody(media):text||'[Mídia enviada pelo WhatsApp da loja.]','accepted',messageId,undefined,greeting?{id:NATIVE_GREETING_AUTHOR,name:'WhatsApp · Saudação automática'}:{id:'',name:'Equipe · WhatsApp'},undefined,media,sentAt);
+  archive();return;
  }
  let [decision,paused]=await Promise.all([dailyDecision(c,day,text,previousSession),core.getSetting('ceci:manualPause')]);
  // History-list markers alone never block a genuine new daily visit; actual

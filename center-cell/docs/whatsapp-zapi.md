@@ -125,3 +125,9 @@ O botão **Voltar ao fluxo anterior** restaura a regra de admissão de v104 para
 ## Listas de peças (v106)
 
 No fluxo de catálogo para lojistas, pedidos múltiplos são conferidos por linha antes da busca rápida de um único produto. A mesma regra vale no playground e no WhatsApp, independentemente da política de sessões. O índice local identifica candidatos; a resposta usa apenas os centavos retornados na consulta atual do SKU na tabela comercial de lojista. Família da peça, modelo, versão e especificações são conferidos outra vez na descrição obtida do MercadoPhone. Os cards e o texto levam a identificação da linha. Itens sem identificação suficiente são esclarecidos; sem correspondência ou confirmação atual são discriminados e seguem para a equipe. Não há estimativa de preços, reserva de estoque ou novo orçamento criado por esse fluxo.
+
+### Nova cotação após um atendimento humano
+
+Com o fluxo diário ativo, a primeira mensagem do cliente em outro dia (horário de São Paulo) inicia uma nova sessão. A conversa permanece no histórico; a nova cotação não herda a atendente, o carrinho ou o orçamento da visita anterior. Nenhum contato é acionado pela simples virada do dia. Se uma atendente já assumiu ou respondeu na nova visita, a Ceci respeita esse atendimento.
+
+Para respostas enviadas pelo aparelho da loja, a data utilizada é a do envio no WhatsApp. Uma resposta das 23h59 que chega à central depois da meia-noite não bloqueia um pedido de preço do novo dia. Após listar as opções, a Ceci segue o encaminhamento comercial configurado.

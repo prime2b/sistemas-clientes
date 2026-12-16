@@ -310,7 +310,30 @@ await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,be
 await askCatalog('Obrigado');await askCatalog('Pode separar a campainha G15');assert.equal(sends.length,beforeCat+5);
 await manage.POST(new Request('https://fixture.test/api/manage',{method:'POST',headers:adminHeaders,body:JSON.stringify({action:'claimConversation',id:cat.id})}));
 await askCatalog('E campainha G16?');assert.equal(sends.length,beforeCat+5);assert.ok((await core.one('SELECT assigned_user_id FROM conversations WHERE id=?',cat.id)).assigned_user_id);
-globalThis.fetch=priorFetch;dailyBefore+=5;
+// The operator's 23:59 WhatsApp reply can arrive after midnight, right before
+// the same customer asks for a different part. Exercise the real callback + quote.
+const actualNow=Date.now,baselineMs=actualNow(),midnight=holidayDates.holidayTimestamp(dailyDates.businessDay(baselineMs+300000)+'T00:00')+86400000;
+const priorTurn=midnight-20_000,returnPhone='5517988880440',baseSend=sends.length;
+try{
+ Date.now=()=>midnight+20_000+(actualNow()-baselineMs);
+ const chatId=await seedOwner(returnPhone,priorTurn-60_000,'Separei o pedido de ontem.');
+ await core.setting('ceci:session:'+chatId,{day:dailyDates.businessDay(priorTurn),at:priorTurn-60_000});
+ await core.setting('ceci:memory:'+chatId,{cart:[{productId:91001,quantity:7}],currentQuoteId:'pedido-anterior',pending:'retirada de ontem',updatedAt:priorTurn-60_000});
+ const fromPhone=received({phone:returnPhone,fromMe:true,fromApi:false,momment:priorTurn,text:{message:'Seu pedido de ontem está separado.'}});
+ await event(fromPhone);await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,baseSend);
+ assert.equal((await core.one("SELECT created FROM messages WHERE conversation_id=? AND body=?",chatId,'Seu pedido de ontem está separado.')).created,priorTurn,'outgoing device message keeps its original time');
+ const quote=received({phone:returnPhone,text:{message:'Qual o valor da campainha G16?'}});
+ await event(quote);await Promise.all(globalThis.__zapiTasks.splice(0));
+ assert.equal(sends.length,baseSend+1,'new quote must not stay with yesterday’s operator when their WhatsApp callback arrived today');
+ assert.match(sends.at(-1).message,/29,37/);assert.doesNotMatch(sends.at(-1).message,/FLEX POWER|retirada de ontem|pedido-anterior/);
+ const current=await core.one('SELECT * FROM conversations WHERE id=?',chatId);
+ assert.equal(current.assigned_user_id,'');assert.equal(current.assigned,'');assert.equal(current.claimed_at,0);
+ assert.equal((await core.getSetting('ceci:session:'+chatId)).day,dailyDates.businessDay(Date.now()));
+ assert.ok(await core.one("SELECT id FROM messages WHERE conversation_id=? AND role='agent' AND body=?",chatId,'Separei o pedido de ontem.'));
+ await event(quote);await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,baseSend+1,'duplicate inbound must not produce a second quote');
+ console.log('PASS next-day real quote after an active human claim and a native reply delayed past local midnight: priced once, prior owner and order cleared, history retained.');
+}finally{Date.now=actualNow;}
+globalThis.fetch=priorFetch;dailyBefore+=6;
 console.log('PASS: partial G15 list -> unclaimed v110 queue -> G16 then G15, distinct verified prices, duplicate callback ignored, buying and claimed conversations stay human.');
 // Roll back instantly, without changing older conversations or credentials.
 assert.equal((await (await setMode('legacy')).json()).sessionPolicy.mode,'legacy');const legacyPhone='5517988880037',legacyOwner=await seedOwner(legacyPhone,yesterday);await event(received({phone:legacyPhone}));await Promise.all(globalThis.__zapiTasks.splice(0));assert.equal(sends.length,dailyBefore+9);assert.equal((await core.one('SELECT status FROM conversations WHERE id=?',legacyOwner)).status,'human');console.log('PASS daily session policy: prior-day human owner resets without old cart, native greeting does not claim, real same-day owner protected, completed sale and finalized chats reopen, old snapshot ignored, outage notice once and automatic recovery, holiday preserved, one-click legacy rollback');
